@@ -61,6 +61,6 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
 </template>
 <style scoped>
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
-.stat { display: grid; gap: 10px; }.stat strong { font-size: 2rem; }.stat span { color: #647981; }
+.stat { display: grid; gap: 10px; }.stat strong { font-size: 2rem; }.stat span { color: var(--p-orca-text-subtle); }
 .computer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 </style>

@@ -397,31 +397,16 @@ onBeforeUnmount(() => {
 <style scoped>
 .project-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 2.5rem; }
 .project-heading h1 { overflow-wrap: anywhere; }
-.project-heading .project-actions {
-  --p-button-primary-background: #176e68;
-  --p-button-primary-border-color: var(--p-button-primary-background);
-  --p-button-primary-hover-background: #145e58;
-  --p-button-primary-hover-border-color: var(--p-button-primary-hover-background);
-  --p-button-primary-active-background: #104d48;
-  --p-button-primary-active-border-color: var(--p-button-primary-active-background);
-  --p-button-primary-focus-ring-color: var(--p-button-primary-background);
-  --p-button-outlined-primary-color: var(--p-button-primary-hover-background);
-  --p-button-outlined-primary-border-color: var(--p-button-primary-background);
-  --p-button-outlined-primary-hover-background: #e1f2ef;
-  --p-button-outlined-primary-active-background: #cde9e5;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  min-height: 2.5rem;
-}
+.project-heading .project-actions { justify-content: flex-end; flex-wrap: wrap; min-height: 2.5rem; }
 @media (max-width: 800px) {
   .project-heading { grid-template-columns: minmax(0, 1fr); }
   .project-heading .project-actions { justify-content: flex-start; }
 }
 .project-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
 .project-breadcrumb li { display: flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 100%; }
-.project-breadcrumb svg { flex: none; color: #647981; }
-.project-breadcrumb a { color: #40565d; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
-.project-breadcrumb a:hover { color: #176e68; text-decoration: underline; }
+.project-breadcrumb svg { flex: none; color: var(--p-orca-text-subtle); }
+.project-breadcrumb a { color: var(--p-orca-text-secondary); font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.project-breadcrumb a:hover { color: var(--p-orca-accent-base); text-decoration: underline; }
 .project-areas {
   display: flex;
   flex-wrap: wrap;
@@ -429,22 +414,22 @@ onBeforeUnmount(() => {
   width: fit-content;
   margin-bottom: 16px;
   padding: 4px;
-  border: 1px solid #dbe2e5;
+  border: 1px solid var(--p-orca-border-base);
   border-radius: 10px;
-  background: #fff;
+  background: var(--p-orca-surface-base);
 }
 .project-search { margin-bottom: 16px; }
 .project-search input { max-width: 100%; }
-.project-list { margin: 0; padding: 0; list-style: none; border: 1px solid #dbe2e5; border-radius: 10px; background: white; }
+.project-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--p-orca-border-base); border-radius: 10px; background: var(--p-orca-surface-base); }
 .project-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
-.project-row + .project-row { border-top: 1px solid #e8edef; }
-.project-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: #536874; background: #eef2f4; }
-.project-icon[data-kind="project"] { color: #8c5a14; background: #fff1da; }
-.project-icon[data-kind="job"] { color: #176e68; background: #e1f2ef; }
+.project-row + .project-row { border-top: 1px solid var(--p-orca-border-subtle); }
+.project-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--p-orca-text-muted); background: var(--p-orca-surface-soft); }
+.project-icon[data-kind="project"] { color: var(--p-orca-warning-base); background: var(--p-orca-warning-soft); }
+.project-icon[data-kind="job"] { color: var(--p-orca-accent-base); background: var(--p-orca-accent-soft); }
 .project-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .project-item :deep(a) { display: block; padding-block: 4px; }
 .project-actions { display: flex; align-items: center; gap: 8px; }
 .project-pages { margin-top: 16px; }
 .project-read-error p { margin-top: 0; overflow-wrap: anywhere; }
-.project-form-path { margin: 0; color: #40565d; overflow-wrap: anywhere; }
+.project-form-path { margin: 0; color: var(--p-orca-text-secondary); overflow-wrap: anywhere; }
 </style>
