@@ -192,6 +192,10 @@ function itemPath(item: FolderRow | JobRow) {
   return folder ? `${folder.relative_path ?? folder.name}/${item.name}` : item.name
 }
 
+function displayItemPath(item: FolderRow | JobRow) {
+  return itemPath(item).replaceAll('/', ' / ')
+}
+
 function forgetCreated(item: FolderRow | JobRow) {
   if (createdRow.value?.id === item.id) createdRow.value = null
 }
@@ -406,7 +410,10 @@ onBeforeUnmount(() => {
       : (editForm?.item.kind === 'project' ? 'Удалить проект окончательно?' : 'Удалить расчёт окончательно?')"
     modal :closable="!busy" :close-on-escape="!busy" :style="{ width: 'min(92vw, 480px)' }">
     <form v-if="editForm" class="field-form" @submit.prevent="saveEdit">
-      <p class="project-form-path">{{ areaLabel }} / {{ itemPath(editForm.item) }}</p>
+      <p class="project-form-path">
+        {{ editForm.kind === 'rename' && editForm.item.kind === 'project'
+          ? displayItemPath(editForm.item) : `${areaLabel} / ${itemPath(editForm.item)}` }}
+      </p>
       <template v-if="editForm.kind === 'rename'">
         <label for="rename-name">{{ editForm.item.kind === 'project' ? 'Новое имя папки' : 'Новое название расчёта' }}</label>
         <InputText id="rename-name" v-model="name" required maxlength="256" autofocus />

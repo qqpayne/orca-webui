@@ -267,7 +267,7 @@ test('renames a folder from its row menu and keeps the dialog open on a name con
   const dialog = wrapper.get('[role="dialog"]')
   const input = dialog.get('#rename-name')
   expect((input.element as HTMLInputElement).value).toBe('Series')
-  expect(dialog.text()).toContain('Рабочие / Lab/Series')
+  expect(dialog.get('.project-form-path').text()).toBe('Lab / Series')
   expect(dialog.get('button[aria-label="Сохранить"]').attributes('disabled')).toBeDefined()
 
   await input.setValue('Occupied')
