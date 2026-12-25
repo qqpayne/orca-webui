@@ -299,7 +299,7 @@ onBeforeUnmount(() => {
     </h1>
     <div v-if="!place.archived" class="project-actions">
       <Button v-if="canCreateProject" :label="place.folder ? 'Создать подпроект' : 'Создать проект'"
-        :severity="place.folder ? 'secondary' : undefined" :disabled="creationDisabled" @click="openCreate('project')" />
+        :variant="place.folder ? 'outlined' : undefined" :disabled="creationDisabled" @click="openCreate('project')" />
       <Button v-if="canCreateJob" label="Создать расчёт" :disabled="creationDisabled" @click="openCreate('job')" />
     </div>
   </header>
@@ -397,7 +397,22 @@ onBeforeUnmount(() => {
 <style scoped>
 .project-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 2.5rem; }
 .project-heading h1 { overflow-wrap: anywhere; }
-.project-heading .project-actions { justify-content: flex-end; flex-wrap: wrap; min-height: 2.5rem; }
+.project-heading .project-actions {
+  --p-button-primary-background: #176e68;
+  --p-button-primary-border-color: var(--p-button-primary-background);
+  --p-button-primary-hover-background: #145e58;
+  --p-button-primary-hover-border-color: var(--p-button-primary-hover-background);
+  --p-button-primary-active-background: #104d48;
+  --p-button-primary-active-border-color: var(--p-button-primary-active-background);
+  --p-button-primary-focus-ring-color: var(--p-button-primary-background);
+  --p-button-outlined-primary-color: var(--p-button-primary-hover-background);
+  --p-button-outlined-primary-border-color: var(--p-button-primary-background);
+  --p-button-outlined-primary-hover-background: #e1f2ef;
+  --p-button-outlined-primary-active-background: #cde9e5;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-height: 2.5rem;
+}
 @media (max-width: 800px) {
   .project-heading { grid-template-columns: minmax(0, 1fr); }
   .project-heading .project-actions { justify-content: flex-start; }
