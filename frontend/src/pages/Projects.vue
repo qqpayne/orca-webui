@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { FileText, FlaskConical, FolderClosed } from '@lucide/vue'
 import Breadcrumb from 'primevue/breadcrumb'
 import Button from 'primevue/button'
 import DataView from 'primevue/dataview'
@@ -72,7 +73,7 @@ const canCreateProject = computed(() => !place.value.archived &&
 const canCreateJob = computed(() => !place.value.archived && actionFolder.value && !actionFolder.value.virtual)
 const areaLabel = computed(() => place.value.archived ? 'Архив' : 'Рабочие')
 const rowTypes = { project: 'Проект', job: 'Расчёт', file: 'Файл' }
-const rowIcons = { project: '📁', job: '⚗', file: '📄' }
+const rowIcons = { project: FolderClosed, job: FlaskConical, file: FileText }
 const terminalStates = ['succeeded', 'failed', 'interrupted', 'cancelled']
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
@@ -315,7 +316,9 @@ onBeforeUnmount(() => {
     <template #list="{ items }">
       <ul class="project-list">
         <li v-for="item in items as ContentsRow[]" :key="rowKey(item)" class="project-row">
-          <span class="project-icon" aria-hidden="true">{{ rowIcons[item.kind] }}</span>
+          <span class="project-icon" :data-kind="item.kind" aria-hidden="true">
+            <component :is="rowIcons[item.kind]" :size="18" />
+          </span>
           <div class="project-item">
             <RouterLink v-if="item.kind === 'project'" :to="projectRoute({ ...place, folder: item.id })"
               class="table-link" aria-current-value="false">{{ item.name }}</RouterLink>
@@ -395,7 +398,9 @@ onBeforeUnmount(() => {
 .project-list { margin: 0; padding: 0; list-style: none; border: 1px solid #dbe2e5; border-radius: 10px; background: white; }
 .project-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
 .project-row + .project-row { border-top: 1px solid #e8edef; }
-.project-icon { flex: none; font-size: 1.2rem; width: 24px; text-align: center; }
+.project-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: #536874; background: #eef2f4; }
+.project-icon[data-kind="project"] { color: #8c5a14; background: #fff1da; }
+.project-icon[data-kind="job"] { color: #176e68; background: #e1f2ef; }
 .project-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .project-item :deep(a) { display: block; padding-block: 4px; }
 .project-actions { display: flex; align-items: center; gap: 8px; }

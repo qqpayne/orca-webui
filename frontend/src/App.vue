@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
+import { FlaskConical, FolderClosed, LayoutDashboard, Monitor } from '@lucide/vue'
 import Button from 'primevue/button'
 import { errorMessage, session, signOut } from './api/client'
 import orcaMarkUrl from './assets/orca-mark.svg?no-inline'
@@ -35,10 +36,10 @@ async function logout() {
         <span>ORCA WebUI</span>
       </RouterLink>
       <nav aria-label="Главное меню">
-        <RouterLink to="/dashboard">Обзор</RouterLink>
-        <RouterLink to="/projects">Проекты</RouterLink>
-        <RouterLink to="/jobs">Расчёты</RouterLink>
-        <RouterLink to="/computers">Компьютеры</RouterLink>
+        <RouterLink to="/dashboard"><LayoutDashboard :size="18" /> Обзор</RouterLink>
+        <RouterLink to="/projects"><FolderClosed :size="18" /> Проекты</RouterLink>
+        <RouterLink to="/jobs"><FlaskConical :size="18" /> Расчёты</RouterLink>
+        <RouterLink to="/computers"><Monitor :size="18" /> Компьютеры</RouterLink>
       </nav>
     </aside>
     <div class="workspace">
