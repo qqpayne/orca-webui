@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import { afterEach, expect, test, vi } from 'vitest'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import JobDetail from '../src/pages/JobDetail.vue'
 import type { Attempt, FileEntry, JobDetail as JobDetailData } from '../src/api/jobs'
 
@@ -18,7 +18,7 @@ const result: FileEntry = { ...prepared, id: 'result', relative_path: 'job.xyz',
 async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
   const job: JobDetailData = {
     id: 'job', title: 'Test job', project_id: 'project', project_name: 'Test project', state: 'draft',
-    project_path: [{ id: 'project', name: 'Test project' }],
+    project_path: [{ id: 'project', name: 'Test project', source: 'filesystem', virtual: false }],
     revision: 1, computer_id: null, main_input_path: 'job.inp', latest_attempt_id: null,
     author: { id: 'user', username: 'tester' }, created_at: date, attempts: [], queue_position: null,
     stop_pending: false, archived_at: null, dependencies: [], block_reason: null, final_metrics: [],
@@ -52,7 +52,7 @@ async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
     ],
   })
   await router.push('/jobs/job' + query)
-  const wrapper = mount(JobDetail, { global: { plugins: [router, PrimeVue], stubs: { ProgressView: true } } })
+  const wrapper = mount(RouterView, { global: { plugins: [router, PrimeVue], stubs: { ProgressView: true } } })
   await flushPromises()
   return { job, router, wrapper, fetchMock }
 }
@@ -117,7 +117,10 @@ test('returns to the project area and folder after switching tabs and attempts',
   const failed = { ...currentAttempt, id: 'failed', state: 'failed', finalized_at: date }
   const { wrapper, router } = await mountJob('?from=projects&folder=' + folder, {
     state: 'failed', latest_attempt_id: failed.id, attempts: [failed], archived_at: date,
-    project_path: [{ id: ancestor, name: 'Lab' }, { id: folder, name: 'Series' }],
+    project_path: [
+      { id: ancestor, name: 'Lab', source: 'filesystem', virtual: true },
+      { id: folder, name: 'Series', source: 'filesystem', virtual: false },
+    ],
   })
   await wrapper.get('a[href*="tab=files"]').trigger('click')
   await flushPromises()
@@ -131,6 +134,11 @@ test('returns to the project area and folder after switching tabs and attempts',
     ['Архив', '/projects?archived=true'],
     ['Lab', `/projects?folder=${ancestor}&archived=true`],
     ['Series', `/projects?folder=${folder}&archived=true`],
+  ])
+  await trail.get(`a[href*="folder=${ancestor}"]`).trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.meta.projectPath).toEqual([
+    { id: ancestor, name: 'Lab', source: 'filesystem', virtual: true },
   ])
   wrapper.unmount()
 })

@@ -23,6 +23,7 @@ interface ContentsEntity {
   source: 'filesystem' | 'legacy'
 }
 export interface FolderRow extends ContentsEntity { kind: 'project'; virtual: boolean }
+export type ProjectPathItem = Pick<FolderRow, 'id' | 'name' | 'virtual' | 'source'>
 export interface JobRow extends ContentsEntity { kind: 'job'; state: string }
 export interface FileRow { kind: 'file'; name: string; relative_path: string }
 export type ContentsRow = FolderRow | JobRow | FileRow
@@ -58,7 +59,7 @@ export interface Job {
   final_metrics: FinalMetric[]; termination_reason: string | null; finalized_at: string | null; started_at: string | null; process_finished_at: string | null; elapsed_seconds: number | null
 }
 export interface JobDetail extends Job {
-  project_path: Pick<FolderRow, 'id' | 'name'>[]
+  project_path: ProjectPathItem[]
 }
 const statusLabels: Record<string, string> = {
   draft: 'Черновик', queued: 'В очереди', waiting_dependency: 'Ожидание зависимостей', blocked: 'Заблокирован',

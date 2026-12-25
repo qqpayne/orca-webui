@@ -43,14 +43,17 @@ class ProjectInfo(BaseModel):
     revision: int = 0
 
 
-class ProjectFolderRow(BaseModel):
-    kind: Literal["project"] = "project"
+class ProjectPathItem(BaseModel):
     id: UUID
     name: str
-    relative_path: str | None = None
-    revision: int
     virtual: bool
     source: Literal["filesystem", "legacy"]
+
+
+class ProjectFolderRow(ProjectPathItem):
+    kind: Literal["project"] = "project"
+    relative_path: str | None = None
+    revision: int
 
 
 class ProjectJobRow(BaseModel):
@@ -159,11 +162,6 @@ class JobInfo(BaseModel):
     relative_path: str | None = None
     archived: bool = False
     storage_reason: str | None = None
-
-
-class ProjectPathItem(BaseModel):
-    id: UUID
-    name: str
 
 
 class JobDetail(JobInfo):

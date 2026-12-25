@@ -9,7 +9,7 @@ from sqlalchemy import select, tuple_
 
 from orca_server.api import dto
 from orca_server.api.errors import ApiError
-from orca_server.api.projects import project_tree, tree_project
+from orca_server.api.projects import folder_row, project_tree, tree_project
 from orca_server.auth.dependencies import browser_user
 from orca_server.db import has_legacy_storage, lock_jobs, queue_lock
 from orca_server.files.metadata import JobRecord, MetadataError
@@ -165,9 +165,10 @@ def job_detail(job_id: UUID, request: Request, _user: User = Depends(browser_use
         entry = tree_job(index, job_id)
         if entry:
             info = tree_job_info(db, index, entry)
-            return {**info, "project_path": [{"id": parent.id, "name": parent.name} for parent in index.ancestors(entry)]}
+            return {**info, "project_path": [folder_row(parent) for parent in index.ancestors(entry)]}
         info = job_info(db, get_job(db, job_id))
-        return {**info, "project_path": [{"id": info["project_id"], "name": info["project_name"]}]}
+        folder = dto.ProjectPathItem(id=info["project_id"], name=info["project_name"], virtual=False, source="legacy")
+        return {**info, "project_path": [folder]}
 
 
 @router.patch("/jobs/{job_id}/draft", response_model=dto.JobInfo, response_model_exclude_unset=True)

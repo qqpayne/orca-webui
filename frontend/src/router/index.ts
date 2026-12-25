@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type LocationQuery } from 'vue-router'
 import { getSession, session } from '../api/client'
+import type { ProjectPathItem } from '../api/jobs'
 import Login from '../pages/Login.vue'
 import Dashboard from '../pages/Dashboard.vue'
 import Jobs from '../pages/Jobs.vue'
@@ -7,6 +8,12 @@ import Computers from '../pages/Computers.vue'
 import Queue from '../pages/Queue.vue'
 
 export interface ProjectPlace { folder?: string; archived: boolean }
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    projectPath?: ProjectPathItem[]
+  }
+}
 
 export function projectPlace(query: LocationQuery): ProjectPlace {
   const folder = typeof query.folder === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(query.folder)

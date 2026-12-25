@@ -10,7 +10,7 @@ import Textarea from 'primevue/textarea'
 import type { MenuItem } from 'primevue/menuitem'
 import {
   archiveJob, archiveProject, createJob, createProject, deleteJob, deleteProject, patchDraft, projectContents,
-  projectFileUrl, statusLabel, type ContentsRow, type FolderContents, type FolderRow, type Job, type JobRow,
+  projectFileUrl, statusLabel, type ContentsRow, type FolderContents, type FolderRow, type Job, type JobRow, type ProjectPathItem,
 } from '../api/jobs'
 import { ApiError, errorMessage } from '../api/client'
 import { projectJobRoute, projectPlace, projectRoute, type ProjectPlace } from '../router'
@@ -24,7 +24,7 @@ const router = useRouter()
 const place = computed(() => projectPlace(route.query))
 function placeKey(value: ProjectPlace) { return `${value.archived}:${value.folder ?? ''}` }
 const currentPlace = computed(() => placeKey(place.value))
-const knownPaths = new Map<string, FolderRow[]>()
+const knownPaths = new Map<string, ProjectPathItem[]>()
 const page = ref<FolderContents | null>(null)
 const loading = ref(false)
 const readError = ref('')
@@ -48,6 +48,7 @@ const folderPath = computed(() => {
 })
 const breadcrumbs = computed(() => {
   const here = place.value
+  if (here.folder && loading.value && !folderPath.value.length) return []
   return [
     { key: 'root', label: here.archived ? 'Архив' : 'Проекты', route: here.folder ? projectRoute({ archived: here.archived }) : null },
     ...folderPath.value.map(folder => ({
@@ -78,6 +79,10 @@ const terminalStates = ['succeeded', 'failed', 'interrupted', 'cancelled']
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 
+function rememberPath(chain: ProjectPathItem[], here: ProjectPlace) {
+  chain.forEach((folder, index) => knownPaths.set(placeKey({ ...here, folder: folder.id }), chain.slice(0, index + 1)))
+}
+
 async function refresh() {
   clearTimeout(searchTimer)
   controller?.abort()
@@ -96,8 +101,7 @@ async function refresh() {
     if (request.signal.aborted) return
     page.value = result
     const chain = result.folder ? [...result.ancestors, result.folder] : []
-    if (here.folder) knownPaths.set(placeKey(here), chain)
-    chain.forEach((folder, index) => knownPaths.set(placeKey({ ...here, folder: folder.id }), chain.slice(0, index + 1)))
+    rememberPath(chain, here)
     for (const item of result.items) {
       if (item.kind === 'project') knownPaths.set(placeKey({ ...here, folder: item.id }), [...chain, item])
     }
@@ -266,6 +270,7 @@ async function saveCreation() {
 }
 
 watch(currentPlace, () => {
+  if (route.meta.projectPath) rememberPath(route.meta.projectPath, place.value)
   createForm.value = null
   editForm.value = null
   createdRow.value = null

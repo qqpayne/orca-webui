@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import Select from 'primevue/select'
 import Button from 'primevue/button'
 import { getJob, retryJob, statusLabel, type Job, type JobDetail } from '../api/jobs'
@@ -15,7 +15,7 @@ import AttemptFiles from '../components/AttemptFiles.vue'
 import BreadcrumbHeading from '../components/BreadcrumbHeading.vue'
 import { useAttemptPolling } from '../composables/useAttemptPolling'
 import { formatDateTime, formatTime } from '../dateTime'
-import { projectRoute } from '../router'
+import { projectPlace, projectRoute } from '../router'
 
 const route = useRoute(), router = useRouter()
 const job = ref<JobDetail | null>(null), error = ref('')
@@ -86,6 +86,14 @@ function cancel() {
   if (window.confirm('Отменить расчёт или запросить остановку?')) void runAction(cancelJob)
 }
 function selectAttempt(id: string | null) { void router.replace({ query: { ...route.query, attempt: id ?? undefined } }) }
+onBeforeRouteLeave(to => {
+  const current = job.value
+  if (!current || to.name !== 'projects') return
+  const destination = projectPlace(to.query)
+  if (destination.archived !== Boolean(current.archived_at)) return
+  const index = current.project_path.findIndex(folder => folder.id === destination.folder)
+  if (index !== -1) to.meta.projectPath = current.project_path.slice(0, index + 1)
+})
 onMounted(poll)
 onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTimeout(timer) })
 </script>

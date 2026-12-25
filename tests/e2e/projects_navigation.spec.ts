@@ -69,10 +69,30 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   const jobHeading = jobTrail.getByRole('heading', { name: longName, level: 1 })
   await expect(jobHeading).toHaveAttribute('aria-current', 'location')
   expect(await jobHeading.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await jobTrail.getByRole('link', { name: 'Runs' }).click()
-  await expect(page).toHaveURL(new RegExp(`${folder.id}$`))
-  await expect(search).toHaveValue('')
-  await expect(trail.getByRole('link', { name: 'Series' })).toBeVisible()
+  let resumeFolderRead!: () => void
+  const waitForFolderRead = new Promise<void>(resolve => { resumeFolderRead = resolve })
+  await page.route(url => url.pathname === '/api/v1/projects/contents' && url.searchParams.get('parent_id') === folder.id,
+    async route => {
+      await waitForFolderRead
+      await route.continue()
+    }, { times: 1 })
+  const runsHeading = trail.getByRole('heading', { name: 'Runs', level: 1 })
+  const createJob = page.getByRole('button', { name: 'Создать расчёт' })
+  let searchPositionOnReturn
+  try {
+    await jobTrail.getByRole('link', { name: 'Runs' }).click()
+    await expect(page).toHaveURL(new RegExp(`${folder.id}$`))
+    await expect(page.getByRole('status')).toContainText('Загружается содержимое папки…')
+    await expect(runsHeading).toBeVisible({ timeout: 2000 })
+    await expect(trail.getByRole('link')).toHaveText(['Проекты', lab.name, 'Series'])
+    await expect(createJob).toBeDisabled()
+    await expect(search).toHaveValue('')
+    searchPositionOnReturn = await search.boundingBox()
+  } finally {
+    resumeFolderRead()
+  }
+  await expect(createJob).toBeEnabled()
+  expect(await search.boundingBox()).toEqual(searchPositionOnReturn)
 
   await page.route('**/api/v1/projects/contents?*', route => route.fulfill({
     status: 409, json: { message: 'Папка недоступна', details: { relative_path: folder.relative_path, reason: 'Ошибка чтения' } },

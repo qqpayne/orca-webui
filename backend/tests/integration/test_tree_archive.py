@@ -130,7 +130,9 @@ def test_contents_distinguishes_archived_projects_and_physical_job_parents(migra
             row, = result["items"]
             assert row["id"] == job["id"] and row["relative_path"] == f"{folder['relative_path']}/Run"
             detail = client.get(f"/api/v1/jobs/{job['id']}").json()
-            assert detail["project_path"] == [{"id": item["id"], "name": item["name"]} for item in (ancestor, folder)]
+            assert detail["project_path"] == [
+                {key: item[key] for key in ("id", "name", "virtual", "source")} for item in (ancestor, folder)
+            ]
         restored = move("jobs", archived_job, archived=False)
         assert restored["project_id"] == west_shared["id"]
         assert restored["relative_path"] == "West/Shared/Run"
@@ -154,3 +156,7 @@ def test_archived_legacy_job_appears_under_its_original_project(migrated, api_cl
         row, = page["items"]
         assert row["id"] == str(job.id) and row["source"] == "legacy"
         assert "relative_path" not in row
+        detail = client.get(f"/api/v1/jobs/{job.id}").json()
+        assert detail["project_path"] == [
+            {"id": str(project.id), "name": project.name, "virtual": False, "source": "legacy"},
+        ]
