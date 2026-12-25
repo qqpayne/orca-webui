@@ -161,6 +161,15 @@ class JobInfo(BaseModel):
     storage_reason: str | None = None
 
 
+class ProjectPathItem(BaseModel):
+    id: UUID
+    name: str
+
+
+class JobDetail(JobInfo):
+    project_path: list[ProjectPathItem]
+
+
 class ActiveJob(BaseModel):
     id: UUID
     title: str

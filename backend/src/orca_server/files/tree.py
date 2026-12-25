@@ -71,6 +71,15 @@ class TreeIndex:
             if entry.parent_id == parent_id and entry.archived == archived and not self.problem(entry.id):
                 yield entry
 
+    def ancestors(self, entry: TreeEntry) -> list[TreeEntry]:
+        parents = []
+        parent_id = entry.parent_id
+        while parent_id is not None:
+            parent = self.entries[parent_id]
+            parents.append(parent)
+            parent_id = parent.parent_id
+        return parents[::-1]
+
 
 def create_directory_record(root: Path, path: str, record: ProjectRecord | JobRecord | AttemptRecord) -> None:
     """Publish the directory and its initial metadata as one filesystem change."""

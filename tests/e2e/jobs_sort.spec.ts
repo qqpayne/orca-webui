@@ -41,5 +41,7 @@ test('job creation sort applies across pages and starts again on order change', 
   await expect(jobTitles).toHaveText(['Job 27'])
   await page.getByRole('link', { name: 'Job 27', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Job 27', exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: '← Расчёты' })).toHaveAttribute('href', '/jobs')
+  const trail = page.getByRole('navigation', { name: 'Путь расчёта' })
+  await expect(trail.getByRole('link', { name: 'Расчёты' })).toHaveAttribute('href', '/jobs')
+  await expect(trail.getByRole('link', { name: project.name })).toHaveAttribute('href', `/projects?folder=${project.id}`)
 })

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Select from 'primevue/select'
 import Button from 'primevue/button'
-import { getJob, retryJob, statusLabel, type Job } from '../api/jobs'
+import { getJob, retryJob, statusLabel, type Job, type JobDetail } from '../api/jobs'
 import { cancelJob } from '../api/queues'
 import { errorMessage } from '../api/client'
 import { getComputer, type Computer } from '../api/computers'
@@ -12,14 +12,28 @@ import AttemptSummary from '../components/AttemptSummary.vue'
 import ProgressView from '../components/ProgressView.vue'
 import OutputView from '../components/OutputView.vue'
 import AttemptFiles from '../components/AttemptFiles.vue'
+import BreadcrumbHeading from '../components/BreadcrumbHeading.vue'
 import { useAttemptPolling } from '../composables/useAttemptPolling'
 import { formatDateTime, formatTime } from '../dateTime'
-import { projectPlace, projectRoute } from '../router'
+import { projectRoute } from '../router'
 
 const route = useRoute(), router = useRouter()
-const fromProjects = computed(() => route.query.from === 'projects')
-const backRoute = computed(() => fromProjects.value ? projectRoute(projectPlace(route.query)) : '/jobs')
-const job = ref<Job | null>(null), error = ref('')
+const job = ref<JobDetail | null>(null), error = ref('')
+const breadcrumbs = computed(() => {
+  const current = job.value
+  if (!current) return []
+  const archived = Boolean(current.archived_at)
+  const root = route.query.from === 'projects'
+    ? { key: 'root', label: archived ? 'Архив' : 'Проекты', route: projectRoute({ archived }) }
+    : { key: 'root', label: 'Расчёты', route: '/jobs' }
+  return [
+    root,
+    ...current.project_path.map(folder => ({
+      key: folder.id, label: folder.name, route: projectRoute({ archived, folder: folder.id }),
+    })),
+    { key: 'job', label: current.title, route: null },
+  ]
+})
 const node = ref<Computer | null>(null)
 const nodeError = ref('')
 const actionBusy = ref(false), actionError = ref('')
@@ -79,16 +93,15 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
 <template>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
   <template v-if="job">
-    <RouterLink class="table-link" :to="backRoute">{{ fromProjects ? '← Проекты' : '← Расчёты' }}</RouterLink>
-    <header class="page-header page-heading detail-heading">
-      <div><p class="muted">{{ job.relative_path || job.project_name }}</p><h1>{{ job.title }}</h1></div>
-      <div class="button-group"><span class="status" :data-state="job.state">{{ statusLabel(job.state) }}</span>
+    <BreadcrumbHeading label="Путь расчёта" :items="breadcrumbs">
+      <template #actions>
+        <span class="status" :data-state="job.state">{{ statusLabel(job.state) }}</span>
         <span v-if="job.queue_position !== null" class="muted">Место в очереди {{ job.queue_position }}</span>
         <Button v-if="canRetry" label="Повторить расчёт" :loading="actionBusy" @click="runAction(retryJob)" />
         <Button v-else-if="canCancel" :label="['preparing', 'running'].includes(job.state) ? 'Остановить' : 'Отменить'"
           severity="danger" outlined :loading="actionBusy" @click="cancel" />
-      </div>
-    </header>
+      </template>
+    </BreadcrumbHeading>
     <p v-if="job.archived_at" class="muted">В архиве</p>
     <div v-if="job.storage_reason" role="alert" class="error-message">{{ job.storage_reason }}</div>
     <p v-if="job.stop_pending" class="muted">Остановка запрошена. Ожидание сохранения результатов.</p>

@@ -129,6 +129,8 @@ def test_contents_distinguishes_archived_projects_and_physical_job_parents(migra
             assert result["ancestors"] == [ancestor]
             row, = result["items"]
             assert row["id"] == job["id"] and row["relative_path"] == f"{folder['relative_path']}/Run"
+            detail = client.get(f"/api/v1/jobs/{job['id']}").json()
+            assert detail["project_path"] == [{"id": item["id"], "name": item["name"]} for item in (ancestor, folder)]
         restored = move("jobs", archived_job, archived=False)
         assert restored["project_id"] == west_shared["id"]
         assert restored["relative_path"] == "West/Shared/Run"

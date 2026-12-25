@@ -57,6 +57,9 @@ export interface Job {
   queue_position: number | null; stop_pending: boolean; archived_at: string | null; dependencies: Dependency[]; block_reason: BlockReason | null
   final_metrics: FinalMetric[]; termination_reason: string | null; finalized_at: string | null; started_at: string | null; process_finished_at: string | null; elapsed_seconds: number | null
 }
+export interface JobDetail extends Job {
+  project_path: Pick<FolderRow, 'id' | 'name'>[]
+}
 const statusLabels: Record<string, string> = {
   draft: 'Черновик', queued: 'В очереди', waiting_dependency: 'Ожидание зависимостей', blocked: 'Заблокирован',
   reserved: 'Назначен', preparing: 'Подготовка', launch_authorized: 'Разрешён запуск', running: 'Выполняется',
@@ -101,7 +104,7 @@ export async function allProjects(): Promise<Project[]> {
   return rows
 }
 export const jobs = (parameters = new URLSearchParams(), signal?: AbortSignal) => api<Page<Job>>('/jobs?' + parameters, { signal })
-export const getJob = (id: string, signal?: AbortSignal) => api<Job>(`/jobs/${id}`, { signal })
+export const getJob = (id: string, signal?: AbortSignal) => api<JobDetail>(`/jobs/${id}`, { signal })
 export const getInput = (id: string) => api<InputInfo>(`/jobs/${id}/input`)
 export const createProject = (name: string, description: string, parent_id?: string) =>
   api<Project>('/projects', body('POST', { name, description, parent_id }))

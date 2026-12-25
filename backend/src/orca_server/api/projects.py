@@ -185,13 +185,8 @@ def project_location(db, index: TreeIndex, parent_id: UUID | None, archived: boo
         if path.partition("/")[0] == ("archive" if archived else "projects"):
             raise folder_unavailable(path, reason)
     if entry and (isinstance(entry.record, ProjectRecord) or entry.record is None):
-        ancestors = []
-        ancestor_id = entry.parent_id
-        while ancestor_id is not None:
-            ancestor = index.entries[ancestor_id]
-            ancestors.append(folder_row(ancestor))
-            ancestor_id = ancestor.parent_id
-        return ProjectLocation(folder_row(entry), ancestors[::-1], entry.path)
+        ancestors = [folder_row(parent) for parent in index.ancestors(entry)]
+        return ProjectLocation(folder_row(entry), ancestors, entry.path)
     if legacy and parent_id not in index.unavailable:
         if project := db.get(Project, parent_id):
             return ProjectLocation(legacy_folder_row(project), [], None)

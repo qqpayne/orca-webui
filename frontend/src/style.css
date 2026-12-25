@@ -87,7 +87,6 @@ h1 { font-size: 1.65rem; letter-spacing: -.035em; margin: 0; }
 .tabs a, .tabs [aria-disabled="true"] { color: var(--p-orca-text-muted); padding: 10px 4px 12px; border-bottom: 2px solid transparent; font-size: .95rem; white-space: nowrap; }
 .tabs [aria-disabled="true"] { color: var(--p-orca-text-subtle); opacity: .7; }
 .tabs a.selected { color: var(--p-orca-accent-base); font-weight: 650; border-color: var(--p-orca-accent-base); }
-.detail-heading { margin-top: 16px; }
 .input-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; background: var(--p-orca-accent-tint); }
 .input-actions p { margin: 7px 0; overflow-wrap: anywhere; }
 .file-controls, .editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

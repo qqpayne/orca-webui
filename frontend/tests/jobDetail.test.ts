@@ -3,7 +3,7 @@ import PrimeVue from 'primevue/config'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import JobDetail from '../src/pages/JobDetail.vue'
-import type { Attempt, FileEntry, Job } from '../src/api/jobs'
+import type { Attempt, FileEntry, JobDetail as JobDetailData } from '../src/api/jobs'
 
 const date = '2026-12-25T12:00:00Z'
 const currentAttempt: Attempt = {
@@ -15,9 +15,10 @@ const prepared: FileEntry = { id: 'prepared', relative_path: 'job.inp', size_byt
 const executed: FileEntry = { ...prepared, id: 'executed', kind: 'executed_input' }
 const result: FileEntry = { ...prepared, id: 'result', relative_path: 'job.xyz', kind: 'work_file' }
 
-async function mountJob(query: string, overrides: Partial<Job> = {}) {
-  const job: Job = {
+async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
+  const job: JobDetailData = {
     id: 'job', title: 'Test job', project_id: 'project', project_name: 'Test project', state: 'draft',
+    project_path: [{ id: 'project', name: 'Test project' }],
     revision: 1, computer_id: null, main_input_path: 'job.inp', latest_attempt_id: null,
     author: { id: 'user', username: 'tester' }, created_at: date, attempts: [], queue_position: null,
     stop_pending: false, archived_at: null, dependencies: [], block_reason: null, final_metrics: [],
@@ -111,25 +112,35 @@ test('a finalized attempt with a launch failure keeps its diagnostics accessible
 })
 
 test('returns to the project area and folder after switching tabs and attempts', async () => {
+  const ancestor = '11111111-1111-4111-8111-111111111111'
   const folder = '22222222-2222-4222-8222-222222222222'
   const failed = { ...currentAttempt, id: 'failed', state: 'failed', finalized_at: date }
-  const { wrapper, router } = await mountJob('?from=projects&archived=true&folder=' + folder, {
-    state: 'failed', latest_attempt_id: failed.id, attempts: [failed],
+  const { wrapper, router } = await mountJob('?from=projects&folder=' + folder, {
+    state: 'failed', latest_attempt_id: failed.id, attempts: [failed], archived_at: date,
+    project_path: [{ id: ancestor, name: 'Lab' }, { id: folder, name: 'Series' }],
   })
   await wrapper.get('a[href*="tab=files"]').trigger('click')
   await flushPromises()
-  expect(router.currentRoute.value.query).toMatchObject({ from: 'projects', archived: 'true', folder, tab: 'files' })
+  expect(router.currentRoute.value.query).toMatchObject({ from: 'projects', folder, tab: 'files' })
   wrapper.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', failed.id)
   await flushPromises()
   expect(router.currentRoute.value.query).toMatchObject({ folder, attempt: failed.id })
-  const back = wrapper.get('a[href^="/projects"]')
-  expect(back.attributes('href')).toBe('/projects?folder=' + folder + '&archived=true')
+  const trail = wrapper.get('nav[aria-label="Путь расчёта"]')
+  expect(trail.get('h1[aria-current="location"]').text()).toBe('Test job')
+  expect(trail.findAll('a').map(link => [link.text(), link.attributes('href')])).toEqual([
+    ['Архив', '/projects?archived=true'],
+    ['Lab', `/projects?folder=${ancestor}&archived=true`],
+    ['Series', `/projects?folder=${folder}&archived=true`],
+  ])
   wrapper.unmount()
 })
 
 test('uses the jobs table when a card is opened directly', async () => {
   const { wrapper } = await mountJob('?folder=https://example.com')
-  expect(wrapper.get('a.table-link').attributes('href')).toBe('/jobs')
+  const trail = wrapper.get('nav[aria-label="Путь расчёта"]')
+  expect(trail.findAll('a').map(link => [link.text(), link.attributes('href')])).toEqual([
+    ['Расчёты', '/jobs'], ['Test project', '/projects?folder=project'],
+  ])
   wrapper.unmount()
 })
 

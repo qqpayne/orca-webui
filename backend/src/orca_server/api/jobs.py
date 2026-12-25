@@ -156,14 +156,18 @@ def list_jobs(
                           for _, _, item in saved[:limit]], "next_cursor": next_cursor}
 
 
-@router.get("/jobs/{job_id}", response_model=dto.JobInfo, response_model_exclude_unset=True)
+@router.get("/jobs/{job_id}", response_model=dto.JobDetail, response_model_exclude_unset=True)
 def job_detail(job_id: UUID, request: Request, _user: User = Depends(browser_user)):
     from orca_server.jobs.queries import tree_job_info
 
     with request.app.state.sessions.begin() as db:
         index = project_tree(request, db)
         entry = tree_job(index, job_id)
-        return tree_job_info(db, index, entry) if entry else job_info(db, get_job(db, job_id))
+        if entry:
+            info = tree_job_info(db, index, entry)
+            return {**info, "project_path": [{"id": parent.id, "name": parent.name} for parent in index.ancestors(entry)]}
+        info = job_info(db, get_job(db, job_id))
+        return {**info, "project_path": [{"id": info["project_id"], "name": info["project_name"]}]}
 
 
 @router.patch("/jobs/{job_id}/draft", response_model=dto.JobInfo, response_model_exclude_unset=True)
