@@ -25,3 +25,13 @@ def test_openapi_covers_json_and_binary_contracts():
 
 def response_is_empty(responses):
     return '204' in responses
+
+
+def test_project_contents_routes_precede_uuid_and_document_payloads():
+    paths = create_app().openapi()["paths"]
+    prefix = "/api/v1/projects/"
+    assert list(paths).index(prefix + "contents") < list(paths).index(prefix + "{project_id}")
+    assert list(paths).index(prefix + "file") < list(paths).index(prefix + "{project_id}")
+    contents = paths[prefix + "contents"]["get"]["responses"]["200"]["content"]["application/json"]
+    assert contents["schema"]["$ref"].endswith("/ProjectContents")
+    assert "application/octet-stream" in paths[prefix + "file"]["get"]["responses"]["200"]["content"]

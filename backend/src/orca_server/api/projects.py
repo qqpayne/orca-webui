@@ -1,9 +1,15 @@
+from base64 import b64decode, urlsafe_b64encode
+from contextlib import suppress
+from dataclasses import dataclass
+import json
+import os
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -12,7 +18,9 @@ from orca_server.auth.dependencies import browser_user
 from orca_server.api.errors import ApiError
 from orca_server.db import has_legacy_storage
 from orca_server.files.metadata import JobRecord, MetadataError, ProjectRecord
+from orca_server.files.paths import PathError, open_directory, open_regular_at, regular_stat_at, tree_component
 from orca_server.files.tree import TreeEntry, TreeIndex, refresh_tree
+from orca_server.files.volume import VolumeError
 from orca_server.jobs.drafts import create_tree_project, get_project, project_info
 from orca_server.models.identity import User
 from orca_server.models.jobs import Job, Project
@@ -42,6 +50,20 @@ class TreeDownloadResponse(FileResponse):
             await super().__call__(scope, receive, send)
         finally:
             Path(self.path).unlink(missing_ok=True)
+
+
+class ProjectFileResponse(StreamingResponse):
+    def __init__(self, stream, name: str):
+        self.stream = stream
+        blocks = iter(lambda: stream.read(256 * 1024), b"")
+        super().__init__(blocks, media_type="application/octet-stream",
+                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"})
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.stream.close()
 
 
 def project_tree(request: Request, db) -> TreeIndex:
@@ -119,6 +141,176 @@ def list_projects(
                       for item in (items[key] for key in ids[:limit])],
             "next_cursor": ids[limit - 1] if len(ids) > limit else None,
         }
+
+
+@dataclass
+class ProjectLocation:
+    folder: dto.ProjectFolderRow | None
+    ancestors: list[dto.ProjectFolderRow]
+    directory: str | None
+
+
+def folder_row(entry: TreeEntry) -> dto.ProjectFolderRow:
+    return dto.ProjectFolderRow(kind="project", id=entry.id, name=entry.name, relative_path=entry.relative_path,
+                                revision=entry.record.revision if entry.record else 0,
+                                virtual=entry.record is None, source="filesystem")
+
+
+def legacy_folder_row(project: Project) -> dto.ProjectFolderRow:
+    return dto.ProjectFolderRow(kind="project", id=project.id, name=project.name, revision=0,
+                                virtual=False, source="legacy")
+
+
+def folder_unavailable(path: str, reason: str) -> ApiError:
+    return ApiError(409, "project_unavailable", "Project contents are unavailable",
+                    {"relative_path": path.partition("/")[2] or path, "reason": reason})
+
+
+def checked_project_tree(request: Request, db) -> TreeIndex:
+    try:
+        return project_tree(request, db)
+    except (PathError, VolumeError) as exc:
+        raise ApiError(503, "storage_unavailable", "Configured storage volume is unavailable") from exc
+
+
+def project_location(db, index: TreeIndex, parent_id: UUID | None, archived: bool, legacy: bool) -> ProjectLocation:
+    if parent_id is None:
+        return ProjectLocation(None, [], "archive" if archived else "projects")
+    entry = index.entries.get(parent_id)
+    if entry is not None and (entry.archived != archived or isinstance(entry.record, JobRecord)):
+        raise ApiError(404, "project_not_found", "Project not found in this area")
+    if problem := index.problem(parent_id):
+        path, reason = problem
+        if path.partition("/")[0] == ("archive" if archived else "projects"):
+            raise folder_unavailable(path, reason)
+    if entry and (isinstance(entry.record, ProjectRecord) or entry.record is None):
+        ancestors = []
+        ancestor_id = entry.parent_id
+        while ancestor_id is not None:
+            ancestor = index.entries[ancestor_id]
+            ancestors.append(folder_row(ancestor))
+            ancestor_id = ancestor.parent_id
+        return ProjectLocation(folder_row(entry), ancestors[::-1], entry.path)
+    if legacy and not archived and parent_id not in index.unavailable:
+        if project := db.get(Project, parent_id):
+            return ProjectLocation(legacy_folder_row(project), [], None)
+    raise ApiError(404, "project_not_found", "Project not found in this area")
+
+
+def project_filename(name: str) -> str:
+    try:
+        name.encode("utf-8")
+    except UnicodeError as exc:
+        raise PathError("Expected a Unicode filename") from exc
+    return tree_component(name)
+
+
+def project_files(root: Path, path: str):
+    try:
+        with open_directory(root, path) as directory:
+            for name in os.listdir(directory):
+                with suppress(PathError, FileNotFoundError):
+                    regular_stat_at(directory, project_filename(name))
+                    yield dto.ProjectFileRow(kind="file", name=name, relative_path=f"{path}/{name}".split("/", 1)[1])
+    except (PathError, OSError) as exc:
+        raise folder_unavailable(path, str(exc)) from exc
+
+
+def contents_key(row: dto.ProjectContentsRow) -> tuple[int, str, str, str]:
+    if isinstance(row, dto.ProjectFileRow):
+        return 2, row.name.casefold(), row.name, row.relative_path
+    return (0 if row.kind == "project" else 1), row.name.casefold(), row.name, str(row.id)
+
+
+def cursor_boundary(cursor: str, context: list) -> tuple[int, str, str, str]:
+    try:
+        saved_context, key = json.loads(b64decode(cursor, altchars=b"-_", validate=True))
+        kind, folded_name, name, row_id = key
+        if (saved_context != context or type(kind) is not int or kind not in (0, 1, 2)
+                or not all(isinstance(value, str) for value in (folded_name, name, row_id))
+                or folded_name != name.casefold()):
+            raise ValueError
+        return kind, folded_name, name, row_id
+    except (ValueError, TypeError) as exc:
+        raise ApiError(422, "invalid_cursor", "Invalid project contents cursor") from exc
+
+
+@router.get("/projects/contents", response_model=dto.ProjectContents, response_model_exclude_unset=True)
+def project_contents(
+    request: Request, parent_id: UUID | None = None, archived: bool = False, search: str = "",
+    limit: int = Query(25, ge=1, le=200), cursor: str | None = Query(None, max_length=8192),
+    _user: User = Depends(browser_user),
+):
+    context = [archived, str(parent_id) if parent_id else None, search]
+    boundary = cursor_boundary(cursor, context) if cursor is not None else None
+    with request.app.state.sessions.begin() as db:
+        index = checked_project_tree(request, db)
+        legacy = has_legacy_storage(db)
+        location = project_location(db, index, parent_id, archived, legacy)
+        rows: list[dto.ProjectContentsRow] = []
+        for entry in index.children(parent_id, archived):
+            record = entry.record
+            if isinstance(record, JobRecord):
+                rows.append(dto.ProjectJobRow(kind="job", id=entry.id, name=entry.name, state=record.status,
+                                              revision=record.revision, source="filesystem",
+                                              relative_path=entry.relative_path))
+            elif isinstance(record, ProjectRecord) or record is None:
+                rows.append(folder_row(entry))
+        if legacy:
+            indexed = set(index.entries) | set(index.unavailable)
+            if parent_id is None and not archived:
+                rows.extend(legacy_folder_row(project) for project in db.scalars(
+                    select(Project).where(Project.id.not_in(indexed))
+                ))
+            elif parent_id is not None:
+                area = Job.archived_at.is_not(None) if archived else Job.archived_at.is_(None)
+                rows.extend(dto.ProjectJobRow(kind="job", id=job.id, name=job.title, state=job.state,
+                                              revision=job.revision, source="legacy")
+                            for job in db.scalars(select(Job).where(Job.project_id == parent_id, area,
+                                                                   Job.id.not_in(indexed))))
+        if location.directory is not None:
+            rows.extend(project_files(request.app.state.settings.server.file_root, location.directory))
+    folded_search = search.casefold()
+    matches = sorted((row for row in rows if folded_search in row.name.casefold()), key=contents_key)
+    if boundary is not None:
+        matches = [row for row in matches if contents_key(row) > boundary]
+    next_cursor = None
+    if len(matches) > limit:
+        next_cursor = urlsafe_b64encode(json.dumps([context, contents_key(matches[limit - 1])]).encode()).decode()
+    return dto.ProjectContents(archived=archived, folder=location.folder, ancestors=location.ancestors,
+                               items=matches[:limit], has_children=bool(rows), next_cursor=next_cursor)
+
+
+@router.get("/projects/file", response_class=StreamingResponse, responses=dto.FILE_RESPONSE)
+def project_file(
+    request: Request, name: str, parent_id: UUID | None = None, archived: bool = False,
+    _user: User = Depends(browser_user),
+):
+    try:
+        project_filename(name)
+    except PathError as exc:
+        raise ApiError(422, "invalid_path", str(exc)) from exc
+
+    stream = None
+    try:
+        with request.app.state.sessions.begin() as db:
+            index = checked_project_tree(request, db)
+            location = project_location(db, index, parent_id, archived, has_legacy_storage(db))
+            if location.directory is None:
+                raise ApiError(404, "entry_not_found", "File not found")
+            root = request.app.state.settings.server.file_root
+            try:
+                with open_directory(root, location.directory) as directory:
+                    stream = open_regular_at(directory, name)
+            except FileNotFoundError as exc:
+                raise ApiError(404, "entry_not_found", "File not found") from exc
+            except (OSError, PathError) as exc:
+                raise folder_unavailable(location.directory, str(exc)) from exc
+        return ProjectFileResponse(stream, name)
+    except BaseException:
+        if stream is not None:
+            stream.close()
+        raise
 
 
 @router.get("/projects/{project_id}", response_model=dto.ProjectInfo, response_model_exclude_unset=True)

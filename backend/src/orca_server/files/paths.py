@@ -125,13 +125,18 @@ def verify_directory(root: Path, relative_path: str, directory: int) -> None:
             raise PathError(f"Directory changed during file operation: {relative_path or root}")
 
 
-def open_regular_at(directory: int, name: str, *, writable: bool = False):
+def regular_stat_at(directory: int, name: str) -> os.stat_result:
     if "/" in canonical_path(name):
         raise PathError("Expected a single filename")
-    before = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    metadata = os.stat(name, dir_fd=directory, follow_symlinks=False)
     device = os.fstat(directory).st_dev
-    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_dev != device:
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_dev != device:
         raise PathError(f"Expected a regular file with a single link on the storage volume: {name}")
+    return metadata
+
+
+def open_regular_at(directory: int, name: str, *, writable: bool = False):
+    before = regular_stat_at(directory, name)
     access = os.O_RDWR if writable else os.O_RDONLY
     file_descriptor = os.open(name, access | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     try:

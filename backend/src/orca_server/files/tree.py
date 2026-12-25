@@ -48,16 +48,27 @@ class TreeIndex:
     diagnostics: dict[str, str]
     unavailable: dict[UUID, str]
 
-    def get(self, entity_id: UUID) -> TreeEntry | None:
+    def problem(self, entity_id: UUID) -> tuple[str, str] | None:
         if entity_id in self.unavailable:
             path = self.unavailable[entity_id]
-            raise MetadataError(f"{path}: {self.diagnostics[path]}")
+            return path, self.diagnostics[path]
         entry = self.entries.get(entity_id)
         if entry:
             for path, error in self.diagnostics.items():
                 if entry.path == path or entry.path.startswith(path + "/"):
-                    raise MetadataError(f"{path}: {error}")
-        return entry
+                    return path, error
+        return None
+
+    def get(self, entity_id: UUID) -> TreeEntry | None:
+        if problem := self.problem(entity_id):
+            path, error = problem
+            raise MetadataError(f"{path}: {error}")
+        return self.entries.get(entity_id)
+
+    def children(self, parent_id: UUID | None, archived: bool):
+        for entry in self.entries.values():
+            if entry.parent_id == parent_id and entry.archived == archived and not self.problem(entry.id):
+                yield entry
 
 
 def create_directory_record(root: Path, path: str, record: ProjectRecord | JobRecord | AttemptRecord) -> None:

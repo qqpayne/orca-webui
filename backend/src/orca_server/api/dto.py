@@ -1,6 +1,6 @@
 """Public response schemas; UUIDs and timestamps are serialized by FastAPI."""
 from datetime import datetime
-from typing import Generic, Literal, TypeVar
+from typing import Annotated, Generic, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -41,6 +41,44 @@ class ProjectInfo(BaseModel):
     archived: bool = False
     virtual: bool = False
     revision: int = 0
+
+
+class ProjectFolderRow(BaseModel):
+    kind: Literal["project"] = "project"
+    id: UUID
+    name: str
+    relative_path: str | None = None
+    revision: int
+    virtual: bool
+    source: Literal["filesystem", "legacy"]
+
+
+class ProjectJobRow(BaseModel):
+    kind: Literal["job"] = "job"
+    id: UUID
+    name: str
+    relative_path: str | None = None
+    revision: int
+    state: JobState
+    source: Literal["filesystem", "legacy"]
+
+
+class ProjectFileRow(BaseModel):
+    kind: Literal["file"] = "file"
+    name: str
+    relative_path: str
+
+
+ProjectContentsRow = Annotated[ProjectFolderRow | ProjectJobRow | ProjectFileRow, Field(discriminator="kind")]
+
+
+class ProjectContents(BaseModel):
+    archived: bool
+    folder: ProjectFolderRow | None
+    ancestors: list[ProjectFolderRow]
+    items: list[ProjectContentsRow]
+    has_children: bool
+    next_cursor: str | None
 
 
 class Resources(BaseModel):
