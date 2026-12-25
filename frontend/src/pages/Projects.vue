@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Archive, FileText, FlaskConical, FolderClosed, FolderOpen } from '@lucide/vue'
 import Button from 'primevue/button'
-import DataView from 'primevue/dataview'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
@@ -345,41 +344,37 @@ onBeforeUnmount(() => {
       aria-label="Сортировка расчётов по обновлению" @update:model-value="updateJobSort" />
   </div>
   <div v-if="actionError" role="alert" class="error-message">{{ actionError }}</div>
-  <p v-if="loading" role="status" class="empty-state">Загружается содержимое папки…</p>
+  <p v-if="loading" role="status" class="project-state">Загружается содержимое папки…</p>
   <div v-else-if="readError" role="alert" class="error-message project-read-error">
     <p>{{ readError }}</p>
     <Button label="Повторить" severity="secondary" @click="refresh" />
   </div>
-  <p v-else-if="!visibleRows.length" class="empty-state">{{ page?.has_children ? 'Совпадений нет.' : 'Папка пуста.' }}</p>
-  <DataView v-if="visibleRows.length" :value="visibleRows" layout="list">
-    <template #list="{ items }">
-      <ul class="project-list">
-        <li v-for="item in items as ContentsRow[]" :key="rowKey(item)" class="project-row">
-          <span class="project-icon" :data-kind="item.kind" aria-hidden="true">
-            <component :is="rowIcons[item.kind]" :size="18" />
-          </span>
-          <div class="project-item">
-            <RouterLink v-if="item.kind === 'project'" :to="projectRoute({ ...place, folder: item.id })"
-              class="table-link" aria-current-value="false">{{ item.name }}</RouterLink>
-            <RouterLink v-else-if="item.kind === 'job'" :to="projectJobRoute(item.id, place)" class="table-link">{{ item.name }}</RouterLink>
-            <AttachmentDownload v-else :url="projectFileUrl(item.name, place.folder, place.archived)"
-              fallback="Не удалось скачать файл." @error="actionError = $event">{{ item.name }}</AttachmentDownload>
-            <div class="muted">
-              {{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }} · Обновлено
-                <time :datetime="item.updated_at">{{ formatDateTime(item.updated_at) }}</time>
-              </template>
-              <template v-else-if="item.kind === 'project'"> · {{ formatCount(item.job_count, 'расчёт', 'расчёта', 'расчётов') }} · {{ formatCount(item.subproject_count, 'подпроект', 'подпроекта', 'подпроектов') }}</template>
-            </div>
-          </div>
-          <div v-if="item.kind !== 'file'" class="project-actions">
-            <TreeDownload v-if="item.source === 'filesystem'" :kind="item.kind === 'project' ? 'projects' : 'jobs'"
-              :id="item.id" @error="actionError = $event">Скачать</TreeDownload>
-            <ProjectRowMenu :name="item.name" :disabled="busy" :items="rowActions(item)" />
-          </div>
-        </li>
-      </ul>
-    </template>
-  </DataView>
+  <p v-else-if="!visibleRows.length" class="project-state">{{ page?.has_children ? 'Совпадений нет.' : 'Папка пуста.' }}</p>
+  <ul v-if="visibleRows.length" class="project-list">
+    <li v-for="item in visibleRows" :key="rowKey(item)" class="project-row">
+      <span class="project-icon" :data-kind="item.kind" aria-hidden="true">
+        <component :is="rowIcons[item.kind]" :size="18" />
+      </span>
+      <div class="project-item">
+        <RouterLink v-if="item.kind === 'project'" :to="projectRoute({ ...place, folder: item.id })"
+          class="table-link" aria-current-value="false">{{ item.name }}</RouterLink>
+        <RouterLink v-else-if="item.kind === 'job'" :to="projectJobRoute(item.id, place)" class="table-link">{{ item.name }}</RouterLink>
+        <AttachmentDownload v-else :url="projectFileUrl(item.name, place.folder, place.archived)"
+          fallback="Не удалось скачать файл." @error="actionError = $event">{{ item.name }}</AttachmentDownload>
+        <div class="muted">
+          {{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }} · Обновлено
+            <time :datetime="item.updated_at">{{ formatDateTime(item.updated_at) }}</time>
+          </template>
+          <template v-else-if="item.kind === 'project'"> · {{ formatCount(item.job_count, 'расчёт', 'расчёта', 'расчётов') }} · {{ formatCount(item.subproject_count, 'подпроект', 'подпроекта', 'подпроектов') }}</template>
+        </div>
+      </div>
+      <div v-if="item.kind !== 'file'" class="project-actions">
+        <TreeDownload v-if="item.source === 'filesystem'" :kind="item.kind === 'project' ? 'projects' : 'jobs'"
+          :id="item.id" @error="actionError = $event">Скачать</TreeDownload>
+        <ProjectRowMenu :name="item.name" :disabled="busy" :items="rowActions(item)" />
+      </div>
+    </li>
+  </ul>
   <nav v-if="nextCursor || previous.length" aria-label="Страницы папки" class="page-heading project-pages">
     <Button label="Назад" severity="secondary" :disabled="loading || !previous.length" @click="previousPage" />
     <span class="muted">Страница {{ previous.length + 1 }}</span>
@@ -443,8 +438,16 @@ onBeforeUnmount(() => {
 }
 .project-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .project-filters > * { max-width: 100%; }
-.project-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--p-orca-border-base); border-radius: 10px; background: var(--p-orca-surface-base); }
-.project-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.project-list, .project-state {
+  margin: 0;
+  border: 1px solid var(--p-orca-border-base);
+  border-radius: 10px;
+  background: var(--p-orca-surface-base);
+}
+.project-list { padding: 0; list-style: none; }
+.project-state { color: var(--p-orca-text-muted); }
+.project-state, .project-row { padding: 12px 16px; }
+.project-row { display: flex; align-items: center; gap: 12px; }
 .project-row + .project-row { border-top: 1px solid var(--p-orca-border-subtle); }
 .project-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--p-orca-text-muted); background: var(--p-orca-surface-soft); }
 .project-icon[data-kind="project"] { color: var(--p-orca-warning-base); background: var(--p-orca-warning-soft); }
