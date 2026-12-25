@@ -41,6 +41,7 @@ test('shared terminal history archive and confirmed delete', async ({ twoContext
     const menu = bob.getByRole('button', { name: `Действия: ${title}`, exact: true })
     await menu.click()
     await bob.getByRole('menuitem', { name: 'Архивировать', exact: true }).click()
+    await bob.getByRole('dialog', { name: 'Архивировать расчёт?' }).getByRole('button', { name: 'Архивировать' }).click()
     await expect(menu).toHaveCount(0)
     await alice.goto(`/jobs?view=archived&project=${project.id}`)
     await expect(alice.getByRole('link', { name: title, exact: true })).toBeVisible()

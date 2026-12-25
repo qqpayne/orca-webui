@@ -81,7 +81,7 @@ test('creates and manages the intended calculation beyond the first page in an i
   const targetUrl = '/projects?folder=' + target.id
   await page.goto(targetUrl)
 
-  const search = page.getByRole('textbox', { name: 'Поиск по имени' })
+  const search = page.getByRole('textbox', { name: 'Поиск в этом проекте' })
   await search.fill('Existing 2')
   await page.getByRole('button', { name: 'Создать расчёт' }).click()
   const form = page.getByRole('dialog', { name: 'Новый расчёт' })
@@ -112,9 +112,10 @@ test('creates and manages the intended calculation beyond the first page in an i
 
   await menu(renamed).click()
   await action('Архивировать').click()
+  await page.getByRole('dialog', { name: 'Архивировать расчёт?' }).getByRole('button', { name: 'Архивировать' }).click()
   await expect(menu(renamed)).toHaveCount(0)
   await page.getByRole('navigation', { name: 'Область проектов' }).getByRole('button', { name: 'Архив' }).click()
-  await search.fill(left.name)
+  await page.getByRole('textbox', { name: 'Поиск по имени' }).fill(left.name)
   await page.getByRole('link', { name: left.name, exact: true }).click()
   await page.getByRole('link', { name: 'Series', exact: true }).click()
   await page.getByRole('link', { name: 'Shared', exact: true }).click()

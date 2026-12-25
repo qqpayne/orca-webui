@@ -69,7 +69,7 @@ const breadcrumbs = computed(() => {
 })
 
 type CreateForm = { kind: 'project' | 'job'; folder?: FolderRow }
-type EditForm = { kind: 'rename' | 'delete'; item: FolderRow | JobRow }
+type EditForm = { kind: 'rename' | 'delete' | 'archive'; item: FolderRow | JobRow }
 const createForm = ref<CreateForm | null>(null)
 const editForm = ref<EditForm | null>(null)
 const name = ref('')
@@ -82,6 +82,23 @@ const canCreateProject = computed(() => !place.value.archived &&
   (!place.value.folder || actionFolder.value?.source === 'filesystem'))
 const canCreateJob = computed(() => !place.value.archived && actionFolder.value && !actionFolder.value.virtual)
 const areaLabel = computed(() => place.value.archived ? 'Архив' : 'Рабочие')
+const editHeading = computed(() => {
+  const form = editForm.value
+  if (!form) return ''
+  const project = form.item.kind === 'project'
+  switch (form.kind) {
+    case 'rename': return project ? 'Переименовать папку' : 'Переименовать черновик'
+    case 'delete': return project ? 'Удалить проект окончательно?' : 'Удалить расчёт окончательно?'
+    case 'archive': return project ? 'Архивировать проект?' : 'Архивировать расчёт?'
+  }
+})
+const editPath = computed(() => {
+  const form = editForm.value
+  if (!form) return ''
+  const { kind, item } = form
+  return kind === 'archive' || (kind === 'rename' && item.kind === 'project')
+    ? displayItemPath(item) : `${areaLabel.value} / ${itemPath(item)}`
+})
 const rowTypes = { project: 'Проект', job: 'Расчёт', file: 'Файл' }
 const rowIcons = { project: FolderClosed, job: FlaskConical, file: FileText }
 const pluralRules = new Intl.PluralRules('ru-RU')
@@ -174,9 +191,8 @@ function rowActions(item: FolderRow | JobRow): MenuItem[] {
   const actions: MenuItem[] = [{
     label: place.value.archived ? 'Вернуть из архива' : 'Архивировать',
     command: () => {
-      const destination = !place.value.archived
-      void writeRow<unknown>(item, () => item.kind === 'project' ? archiveProject(item, destination) : archiveJob(item, destination),
-        () => forgetCreated(item))
+      if (place.value.archived) setArchived(item, false)
+      else openEdit({ kind: 'archive', item })
     },
   }]
   if (!place.value.archived && (item.kind === 'project' || item.state === 'draft')) {
@@ -229,6 +245,13 @@ async function writeRow<T>(item: FolderRow | JobRow, write: () => Promise<T>, ap
   }
 }
 
+function setArchived(item: FolderRow | JobRow, archived: boolean) {
+  void writeRow<unknown>(item, () => item.kind === 'project' ? archiveProject(item, archived) : archiveJob(item, archived), () => {
+    forgetCreated(item)
+    if (archived) editForm.value = null
+  })
+}
+
 function openCreate(kind: 'project' | 'job') {
   if (creationDisabled.value) return
   formError.value = ''
@@ -247,6 +270,10 @@ function saveEdit() {
   const form = editForm.value
   if (!form) return
   const { item } = form
+  if (form.kind === 'archive') {
+    setArchived(item, true)
+    return
+  }
   if (form.kind === 'delete') {
     void writeRow(item, () => item.kind === 'project' ? deleteProject(item) : deleteJob(item), () => {
       forgetCreated(item)
@@ -404,27 +431,25 @@ onBeforeUnmount(() => {
       <Button type="submit" label="Сохранить" :loading="busy" :disabled="!name.trim()" />
     </form>
   </Dialog>
-  <Dialog :visible="editForm !== null" @update:visible="visible => { if (!visible) editForm = null }"
-    :header="editForm?.kind === 'rename'
-      ? (editForm.item.kind === 'project' ? 'Переименовать папку' : 'Переименовать черновик')
-      : (editForm?.item.kind === 'project' ? 'Удалить проект окончательно?' : 'Удалить расчёт окончательно?')"
+  <Dialog :visible="editForm !== null" @update:visible="visible => { if (!visible) editForm = null }" :header="editHeading"
     modal :closable="!busy" :close-on-escape="!busy" :style="{ width: 'min(92vw, 480px)' }">
     <form v-if="editForm" class="field-form" @submit.prevent="saveEdit">
-      <p class="project-form-path">
-        {{ editForm.kind === 'rename' && editForm.item.kind === 'project'
-          ? displayItemPath(editForm.item) : `${areaLabel} / ${itemPath(editForm.item)}` }}
-      </p>
+      <p class="project-form-path">{{ editPath }}</p>
       <template v-if="editForm.kind === 'rename'">
         <label for="rename-name">{{ editForm.item.kind === 'project' ? 'Новое имя папки' : 'Новое название расчёта' }}</label>
         <InputText id="rename-name" v-model="name" required maxlength="256" autofocus />
       </template>
-      <p v-else-if="editForm.item.kind === 'project'">Будут удалены проект, все вложенные проекты, расчёты и файлы.</p>
-      <p v-else>Будут удалены расчёт, все попытки и файлы расчёта.</p>
+      <template v-else-if="editForm.kind === 'delete'">
+        <p v-if="editForm.item.kind === 'project'">Будут удалены проект, все вложенные проекты, расчёты и файлы.</p>
+        <p v-else>Будут удалены расчёт, все попытки и файлы расчёта.</p>
+      </template>
+      <p v-else-if="editForm.item.kind === 'project'">Проект и всё его содержимое будут перемещены в архив.</p>
       <p v-if="formError" role="alert" class="error-message">{{ formError }}</p>
       <div class="project-actions">
-        <Button label="Отмена" severity="secondary" :disabled="busy" @click="editForm = null" />
+        <Button label="Отмена" severity="secondary" :disabled="busy" :autofocus="editForm.kind === 'archive'" @click="editForm = null" />
         <Button v-if="editForm.kind === 'rename'" type="submit" label="Сохранить" :loading="busy"
           :disabled="!name.trim() || name.trim() === editForm.item.name" />
+        <Button v-else-if="editForm.kind === 'archive'" type="submit" label="Архивировать" :loading="busy" />
         <Button v-else type="submit" label="Удалить окончательно" severity="danger" :loading="busy" />
       </div>
     </form>

@@ -289,3 +289,47 @@ test('renames a folder from its row menu and keeps the dialog open on a name con
   expect(wrapper.get('.project-item a').attributes('href')).toBe(href)
   wrapper.unmount()
 })
+
+test.each([
+  { item: series, folder: lab, heading: 'Архивировать проект?', path: 'Lab / Series', endpoint: 'projects' },
+  { item: run, folder: series, heading: 'Архивировать расчёт?', path: 'Lab / Series / Run', endpoint: 'jobs' },
+])('confirms archiving $item.name and shows errors in the dialog', async ({ item, folder, heading, path, endpoint }) => {
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(contents([item], { folder }))
+    .mockResolvedValueOnce(Response.json({ code: 'path_conflict', message: 'Имя занято' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(item))
+    .mockResolvedValueOnce(contents([], { folder }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { wrapper } = await open('/projects?folder=' + folder.id)
+  async function openArchive() {
+    await wrapper.get(`button[aria-label="Действия: ${item.name}"]`).trigger('click')
+    await wrapper.get('[role="menuitem"][aria-label="Архивировать"] a').trigger('click')
+    return wrapper.get('[role="dialog"]')
+  }
+
+  const dialog = await openArchive()
+  expect(dialog.text()).toContain(heading)
+  expect(dialog.get('.project-form-path').text()).toBe(path)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  await dialog.get('button[aria-label="Отмена"]').trigger('click')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  expect(wrapper.get('.project-item a').text()).toBe(item.name)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  const confirmation = await openArchive()
+  await confirmation.get('form').trigger('submit')
+  await flushPromises()
+  expect(confirmation.get('[role="alert"]').text()).toContain('Имя занято')
+  expect(wrapper.get('.project-item a').text()).toBe(item.name)
+
+  await confirmation.get('form').trigger('submit')
+  await flushPromises()
+  const [url, request] = fetchMock.mock.calls[2]!
+  expect(url).toBe(`/api/v1/${endpoint}/${item.id}/archive`)
+  expect(request?.method).toBe('POST')
+  expect(JSON.parse(request?.body as string)).toEqual({ revision: item.revision, archived: true })
+  expect(fetchMock.mock.calls[3]?.[0]).toBe(listUrl + '&parent_id=' + folder.id)
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  expect(wrapper.find('.project-item a').exists()).toBe(false)
+  wrapper.unmount()
+})
