@@ -248,3 +248,44 @@ test('does not offer calculation creation inside the archive', async () => {
   expect(wrapper.find('button[aria-label="Создать расчёт"]').exists()).toBe(false)
   wrapper.unmount()
 })
+
+test('renames a folder from its row menu and keeps the dialog open on a name conflict', async () => {
+  const renamed = { ...series, name: 'New Series', relative_path: 'Lab/New Series', revision: 1 }
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(contents([series], { folder: lab }))
+    .mockResolvedValueOnce(Response.json({
+      code: 'path_conflict', message: 'Имя занято', details: { relative_path: 'Lab/Occupied' },
+    }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(renamed))
+    .mockResolvedValueOnce(contents([renamed], { folder: lab }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { wrapper } = await open('/projects?folder=' + lab.id)
+  const href = wrapper.get('.project-item a').attributes('href')
+  await wrapper.get('button[aria-label="Действия: Series"]').trigger('click')
+  await wrapper.get('[role="menuitem"][aria-label="Переименовать"] a').trigger('click')
+
+  const dialog = wrapper.get('[role="dialog"]')
+  const input = dialog.get('#rename-name')
+  expect((input.element as HTMLInputElement).value).toBe('Series')
+  expect(dialog.text()).toContain('Рабочие / Lab/Series')
+  expect(dialog.get('button[aria-label="Сохранить"]').attributes('disabled')).toBeDefined()
+
+  await input.setValue('Occupied')
+  await dialog.get('form').trigger('submit')
+  await flushPromises()
+  expect(dialog.get('[role="alert"]').text()).toContain('Имя занято (Lab/Occupied)')
+  expect(wrapper.get('.project-item a').text()).toBe('Series')
+
+  await input.setValue('  New Series  ')
+  await dialog.get('form').trigger('submit')
+  await flushPromises()
+  const [url, request] = fetchMock.mock.calls[2]!
+  expect(url).toBe('/api/v1/projects/' + series.id)
+  expect(request?.method).toBe('PATCH')
+  expect(JSON.parse(request?.body as string)).toEqual({ name: 'New Series', revision: series.revision })
+  expect(fetchMock.mock.calls[3]?.[0]).toBe(listUrl + '&parent_id=' + lab.id)
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  expect(wrapper.get('.project-item a').text()).toBe('New Series')
+  expect(wrapper.get('.project-item a').attributes('href')).toBe(href)
+  wrapper.unmount()
+})

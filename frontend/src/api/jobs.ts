@@ -109,6 +109,8 @@ export const getJob = (id: string, signal?: AbortSignal) => api<JobDetail>(`/job
 export const getInput = (id: string) => api<InputInfo>(`/jobs/${id}/input`)
 export const createProject = (name: string, description: string, parent_id?: string) =>
   api<Project>('/projects', body('POST', { name, description, parent_id }))
+export const renameProject = (project: FolderRow, name: string) =>
+  api<Project>(`/projects/${project.id}`, body('PATCH', { revision: project.revision, name }))
 export const createJob = (project_id: string, title: string) => api<Job>('/jobs', body('POST', { project_id, title }))
 export const patchDraft = (id: string, revision: number, values: Partial<Pick<Job, 'title'|'computer_id'|'main_input_path'>>) =>
   api<Job>(`/jobs/${id}/draft`, body('PATCH', { revision, ...values }))

@@ -11,7 +11,7 @@ import Textarea from 'primevue/textarea'
 import type { MenuItem } from 'primevue/menuitem'
 import {
   archiveJob, archiveProject, createJob, createProject, deleteJob, deleteProject, patchDraft, projectContents,
-  projectFileUrl, statusLabel, type ContentsRow, type FolderContents, type FolderRow, type Job, type JobRow, type ProjectPathItem,
+  projectFileUrl, renameProject, statusLabel, type ContentsRow, type FolderContents, type FolderRow, type Job, type JobRow, type ProjectPathItem,
 } from '../api/jobs'
 import { ApiError, errorMessage } from '../api/client'
 import { formatDateTime } from '../dateTime'
@@ -70,7 +70,7 @@ const breadcrumbs = computed(() => {
 })
 
 type CreateForm = { kind: 'project' | 'job'; folder?: FolderRow }
-type EditForm = { kind: 'rename'; item: JobRow } | { kind: 'delete'; item: FolderRow | JobRow }
+type EditForm = { kind: 'rename' | 'delete'; item: FolderRow | JobRow }
 const createForm = ref<CreateForm | null>(null)
 const editForm = ref<EditForm | null>(null)
 const name = ref('')
@@ -180,7 +180,7 @@ function rowActions(item: FolderRow | JobRow): MenuItem[] {
         () => forgetCreated(item))
     },
   }]
-  if (item.kind === 'job' && item.source === 'filesystem' && item.state === 'draft' && !place.value.archived) {
+  if (!place.value.archived && (item.kind === 'project' || item.state === 'draft')) {
     actions.push({ label: 'Переименовать', command: () => openEdit({ kind: 'rename', item }) })
   }
   actions.push({ label: 'Удалить', command: () => openEdit({ kind: 'delete', item }) })
@@ -252,10 +252,22 @@ function saveEdit() {
   } else {
     const title = name.value.trim()
     if (!title || title === item.name) return
-    void writeRow(item, () => patchDraft(item.id, item.revision, { title }), job => {
-      if (createdRow.value?.id === job.id && page.value?.folder) createdRow.value = jobRow(job, page.value.folder)
-      editForm.value = null
-    })
+    if (item.kind === 'project') {
+      void writeRow(item, () => renameProject(item, title), project => {
+        for (const [key, chain] of knownPaths) {
+          if (chain.some(folder => folder.id === item.id)) {
+            knownPaths.set(key, chain.map(folder => folder.id === item.id ? { ...folder, name: project.name } : folder))
+          }
+        }
+        forgetCreated(item)
+        editForm.value = null
+      })
+    } else {
+      void writeRow(item, () => patchDraft(item.id, item.revision, { title }), job => {
+        if (createdRow.value?.id === job.id && page.value?.folder) createdRow.value = jobRow(job, page.value.folder)
+        editForm.value = null
+      })
+    }
   }
 }
 
@@ -394,14 +406,15 @@ onBeforeUnmount(() => {
     </form>
   </Dialog>
   <Dialog :visible="editForm !== null" @update:visible="visible => { if (!visible) editForm = null }"
-    :header="editForm?.kind === 'rename' ? 'Переименовать черновик' : editForm?.item.kind === 'project'
-      ? 'Удалить проект окончательно?' : 'Удалить расчёт окончательно?'"
+    :header="editForm?.kind === 'rename'
+      ? (editForm.item.kind === 'project' ? 'Переименовать папку' : 'Переименовать черновик')
+      : (editForm?.item.kind === 'project' ? 'Удалить проект окончательно?' : 'Удалить расчёт окончательно?')"
     modal :closable="!busy" :close-on-escape="!busy" :style="{ width: 'min(92vw, 480px)' }">
     <form v-if="editForm" class="field-form" @submit.prevent="saveEdit">
       <p class="project-form-path">{{ areaLabel }} / {{ itemPath(editForm.item) }}</p>
       <template v-if="editForm.kind === 'rename'">
-        <label for="rename-job">Новое название расчёта</label>
-        <InputText id="rename-job" v-model="name" required maxlength="256" autofocus />
+        <label for="rename-name">{{ editForm.item.kind === 'project' ? 'Новое имя папки' : 'Новое название расчёта' }}</label>
+        <InputText id="rename-name" v-model="name" required maxlength="256" autofocus />
       </template>
       <p v-else-if="editForm.item.kind === 'project'">Будут удалены проект, все вложенные проекты, расчёты и файлы.</p>
       <p v-else>Будут удалены расчёт, все попытки и файлы расчёта.</p>

@@ -163,7 +163,8 @@ def reconcile_moves(sessions, root: Path, volume_id: UUID) -> dict[UUID, str]:
     conflicts = {}
     for operation in read_operations(root, volume_id):
         # Other operations have their own confirmation rules and must supply a handler.
-        if operation.kind not in {"relocate_record", "rename_draft", "move_input", "delete_input", "delete_tree", "archive_tree"}:
+        if operation.kind not in {"relocate_record", "rename_draft", "rename_project", "move_input", "delete_input",
+                                  "delete_tree", "archive_tree"}:
             message = "No recovery handler for this move"
         else:
             try:

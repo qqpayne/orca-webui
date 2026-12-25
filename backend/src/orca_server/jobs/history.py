@@ -190,6 +190,27 @@ def rename_tree_draft(db, root, volume_id, index, entry, title, revision, actor)
     return _rebase_index(index, entry, destination, entry.parent_id, record), operation
 
 
+def rename_tree_project(db, root, volume_id, index, entry, name, revision):
+    if entry.archived or not isinstance(entry.record, ProjectRecord):
+        raise ApiError(409, "rename_unavailable", "Only working project folders can be renamed",
+                       {"relative_path": entry.relative_path})
+    _check_revision(entry, revision)
+    try:
+        tree_component(name)
+    except PathError as exc:
+        raise ApiError(422, "invalid_folder_name", str(exc)) from exc
+    if name == entry.name:
+        return entry, None
+    ids = check_tree_mutation(db, root, volume_id, index, entry)
+    destination = f"{entry.path.rpartition('/')[0]}/{name}"
+    _free_destination(root, destination)
+    record = revise(entry.record)
+    operation = _start_move(db, root, volume_id, "rename_project", entry.path, destination, entry, ids,
+                            record_name=PROJECT_RECORD, metadata_path=f"{destination}/{PROJECT_RECORD}",
+                            metadata_update=record)
+    return _rebase_index(index, entry, destination, entry.parent_id, record), operation
+
+
 def change_tree_input(db, root, volume_id, index, entry, relative, destination, revision, actor):
     _check_revision(entry, revision)
     ids = check_tree_mutation(db, root, volume_id, index, entry, drafts_only=True)
@@ -235,14 +256,19 @@ def archive_tree(db, root, volume_id, index, entry, archived, revision, actor):
     record_name = JOB_RECORD if isinstance(entry.record, JobRecord) else PROJECT_RECORD
     destination = f"{'archive' if archived else 'projects'}/{entry.relative_path}"
     parent_path = destination.rpartition("/")[0]
-    parent = next((item for item in index.entries.values() if item.path == parent_path), None)
-    if not archived and "/" in entry.relative_path and (
-        parent is None or not isinstance(parent.record, ProjectRecord)
-        or (isinstance(entry.record, JobRecord) and entry.record.project_id != parent.id)
-        or (isinstance(entry.record, ProjectRecord) and entry.record.archived_parent_id is not None
-            and entry.record.archived_parent_id != parent.id)
+    original_parent_id = None
+    if not archived:
+        original_parent_id = entry.record.project_id if isinstance(entry.record, JobRecord) else entry.record.archived_parent_id
+    # A separately archived item's original working parent can have a new path.
+    parent = (index.entries.get(original_parent_id) if original_parent_id else
+              next((item for item in index.entries.values() if item.path == parent_path), None))
+    if not archived and (original_parent_id or parent_path != "projects") and (
+        parent is None or parent.archived or not isinstance(parent.record, ProjectRecord)
+        or index.problem(parent.id) or (isinstance(entry.record, JobRecord) and entry.record.project_id != parent.id)
     ):
         raise ApiError(409, "parent_unavailable", "Restore requires the original working parent", {"relative_path": parent_path})
+    if not archived and parent is not None:
+        destination = f"{parent.path}/{entry.name}"
     _free_destination(root, destination, create_parents=archived)
     changes = {"archived_parent_id": entry.parent_id if archived else None} if isinstance(entry.record, ProjectRecord) else {}
     record = _changed_record(entry, actor, "archive" if archived else "unarchive", **changes)

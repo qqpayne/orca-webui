@@ -41,6 +41,11 @@ class NewProject(BaseModel):
     parent_id: UUID | None = None
 
 
+class ProjectRename(BaseModel):
+    name: str = Field(min_length=1, max_length=256, pattern=r"\S")
+    revision: int = Field(ge=0)
+
+
 class ProjectArchive(BaseModel):
     revision: int = Field(ge=0)
     archived: bool
@@ -367,6 +372,25 @@ def project_detail(project_id: UUID, request: Request, _user: User = Depends(bro
         index = project_tree(request, db)
         entry = tree_project(index, project_id)
         return tree_project_info(db, index, entry) if entry else project_info(db, get_project(db, project_id))
+
+
+@router.patch("/projects/{project_id}", response_model=dto.ProjectInfo, response_model_exclude_unset=True)
+def rename_project(project_id: UUID, request: Request, data: ProjectRename, _user: User = Depends(browser_user)):
+    from orca_server.files.recovery import clear_move
+    from orca_server.jobs.history import rename_tree_project
+
+    state = request.app.state
+    root = state.settings.server.file_root
+    with state.sessions.begin() as db:
+        index = checked_project_tree(request, db)
+        entry = tree_project(index, project_id)
+        if entry is None:
+            raise ApiError(404, "project_not_found", "Project not found")
+        entry, operation = rename_tree_project(db, root, state.volume_id, index, entry, data.name.strip(), data.revision)
+        result = tree_project_info(db, index, entry)
+    if operation:
+        clear_move(root, operation)
+    return result
 
 
 @router.post("/projects/{project_id}/archive", response_model=dto.ProjectInfo, response_model_exclude_unset=True)

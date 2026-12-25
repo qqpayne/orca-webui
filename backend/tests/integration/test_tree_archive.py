@@ -39,7 +39,7 @@ def test_project_archive_restores_the_original_subtree_and_ids(migrated, api_cli
         assert (folder / "main.inp").read_bytes() == b"! SP\n"
 
 
-def test_queued_descendant_blocks_archive_and_delete(migrated, api_client):
+def test_queued_descendant_blocks_rename_archive_and_delete(migrated, api_client):
     folder = migrated.server.file_root / "projects/Lab/Project/Run"
     folder.mkdir(parents=True)
     (folder / "main.inp").write_bytes(b"! SP\n")
@@ -52,6 +52,8 @@ def test_queued_descendant_blocks_archive_and_delete(migrated, api_client):
         client.post(f"/api/v1/jobs/{job['id']}/submit", headers=auth,
                     json={"computer_id": node["id"], "revision": job["revision"]}).raise_for_status()
         path = f"/api/v1/projects/{project['id']}"
+        renamed = client.patch(path, headers=auth, json={"revision": project["revision"], "name": "Renamed"})
+        assert renamed.status_code == 409 and renamed.json()["details"]["job_id"] == job["id"]
         archived = client.post(path + "/archive", headers=auth, json={"revision": project["revision"], "archived": True})
         assert archived.status_code == 409 and archived.json()["details"]["job_id"] == job["id"]
         deleted = client.request("DELETE", path, headers=auth, json={"revision": project["revision"], "confirm": True})
