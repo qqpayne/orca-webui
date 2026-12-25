@@ -1,6 +1,8 @@
 from base64 import b64decode, urlsafe_b64encode
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -26,6 +28,11 @@ from orca_server.models.identity import User
 from orca_server.models.jobs import Job, Project
 
 router = APIRouter(tags=["projects"])
+
+type JobSort = Literal["updated_desc", "updated_asc"]
+type ContentsKey = tuple[int, int, str, str, str]
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+MICROSECOND = timedelta(microseconds=1)
 
 
 class NewProject(BaseModel):
@@ -236,32 +243,43 @@ def populate_folder_counts(db, index: TreeIndex, folders: list[dto.ProjectFolder
             by_id[project_id].job_count += count
 
 
-def contents_key(row: dto.ProjectContentsRow) -> tuple[int, str, str, str]:
+def contents_key(row: dto.ProjectContentsRow, sort: JobSort | None) -> ContentsKey:
+    name = row.name.casefold(), row.name
     if isinstance(row, dto.ProjectFileRow):
-        return 2, row.name.casefold(), row.name, row.relative_path
-    return (0 if row.kind == "project" else 1), row.name.casefold(), row.name, str(row.id)
+        return 2, 0, *name, row.relative_path
+    if isinstance(row, dto.ProjectFolderRow):
+        return 0, 0, *name, str(row.id)
+    updated = (row.updated_at - EPOCH) // MICROSECOND if sort else 0
+    return 1, -updated if sort == "updated_desc" else updated, *name, str(row.id)
 
 
-def cursor_boundary(cursor: str, context: list) -> tuple[int, str, str, str]:
+def cursor_boundary(cursor: str, context: list) -> ContentsKey:
     try:
         saved_context, key = json.loads(b64decode(cursor, altchars=b"-_", validate=True))
-        kind, folded_name, name, row_id = key
-        if (saved_context != context or type(kind) is not int or kind not in (0, 1, 2)
+        if saved_context != context or not isinstance(key, list):
+            raise ValueError
+        if len(key) == 4 and len(context) == 3:
+            key.insert(1, 0)  # Older cursors for the default name order did not include an update rank.
+        kind, updated, folded_name, name, row_id = key
+        if (type(kind) is not int or kind not in (0, 1, 2) or type(updated) is not int
+                or ((kind != 1 or len(context) == 3) and updated != 0)
                 or not all(isinstance(value, str) for value in (folded_name, name, row_id))
                 or folded_name != name.casefold()):
             raise ValueError
-        return kind, folded_name, name, row_id
+        return kind, updated, folded_name, name, row_id
     except (ValueError, TypeError) as exc:
         raise ApiError(422, "invalid_cursor", "Invalid project contents cursor") from exc
 
 
 @router.get("/projects/contents", response_model=dto.ProjectContents, response_model_exclude_unset=True)
 def project_contents(
-    request: Request, parent_id: UUID | None = None, archived: bool = False, search: str = "",
+    request: Request, parent_id: UUID | None = None, archived: bool = False, search: str = "", sort: JobSort | None = None,
     limit: int = Query(25, ge=1, le=200), cursor: str | None = Query(None, max_length=8192),
     _user: User = Depends(browser_user),
 ):
     context = [archived, str(parent_id) if parent_id else None, search]
+    if sort is not None:
+        context.append(sort)
     boundary = cursor_boundary(cursor, context) if cursor is not None else None
     with request.app.state.sessions.begin() as db:
         index = checked_project_tree(request, db)
@@ -272,7 +290,7 @@ def project_contents(
             record = entry.record
             if isinstance(record, JobRecord):
                 rows.append(dto.ProjectJobRow(kind="job", id=entry.id, name=entry.name, state=record.status,
-                                              revision=record.revision, source="filesystem",
+                                              revision=record.revision, updated_at=record.updated_at, source="filesystem",
                                               relative_path=entry.relative_path))
             elif isinstance(record, ProjectRecord) or record is None:
                 rows.append(folder_row(entry))
@@ -288,15 +306,16 @@ def project_contents(
                 rows.extend(legacy_folder_row(project) for project in db.scalars(query))
             else:
                 rows.extend(dto.ProjectJobRow(kind="job", id=job.id, name=job.title, state=job.state,
-                                              revision=job.revision, source="legacy")
+                                              revision=job.revision, updated_at=job.updated_at, source="legacy")
                             for job in db.scalars(legacy_jobs.where(Job.project_id == parent_id)))
         if location.directory is not None:
             rows.extend(project_files(request.app.state.settings.server.file_root, location.directory))
 
         folded_search = search.casefold()
-        matches = sorted((row for row in rows if folded_search in row.name.casefold()), key=contents_key)
+        sort_key = partial(contents_key, sort=sort)
+        matches = sorted((row for row in rows if folded_search in row.name.casefold()), key=sort_key)
         if boundary is not None:
-            matches = [row for row in matches if contents_key(row) > boundary]
+            matches = [row for row in matches if sort_key(row) > boundary]
         items = matches[:limit]
         folders = [*location.ancestors, *(row for row in items if isinstance(row, dto.ProjectFolderRow))]
         if location.folder is not None:
@@ -305,7 +324,7 @@ def project_contents(
 
         next_cursor = None
         if len(matches) > limit:
-            next_cursor = urlsafe_b64encode(json.dumps([context, contents_key(items[-1])]).encode()).decode()
+            next_cursor = urlsafe_b64encode(json.dumps([context, sort_key(items[-1])]).encode()).decode()
     return dto.ProjectContents(archived=archived, folder=location.folder, ancestors=location.ancestors,
                                items=items, has_children=bool(rows), next_cursor=next_cursor)
 

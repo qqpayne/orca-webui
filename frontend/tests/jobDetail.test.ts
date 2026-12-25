@@ -20,7 +20,7 @@ async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
     id: 'job', title: 'Test job', project_id: 'project', project_name: 'Test project', state: 'draft',
     project_path: [{ id: 'project', name: 'Test project', source: 'filesystem', virtual: false }],
     revision: 1, computer_id: null, main_input_path: 'job.inp', latest_attempt_id: null,
-    author: { id: 'user', username: 'tester' }, created_at: date, attempts: [], queue_position: null,
+    author: { id: 'user', username: 'tester' }, created_at: date, updated_at: date, attempts: [], queue_position: null,
     stop_pending: false, archived_at: null, dependencies: [], block_reason: null, final_metrics: [],
     termination_reason: null, finalized_at: null, started_at: null, process_finished_at: null, elapsed_seconds: null,
     ...overrides,

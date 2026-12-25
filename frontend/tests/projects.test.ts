@@ -1,17 +1,20 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
+import Select from 'primevue/select'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { formatDateTime } from '../src/dateTime'
 import Projects from '../src/pages/Projects.vue'
 
 const lab = { kind: 'project', id: '11111111-1111-4111-8111-111111111111', name: 'Lab', relative_path: 'Lab', revision: 0, source: 'filesystem', virtual: false, job_count: 2, subproject_count: 1 }
 const series = { ...lab, id: '22222222-2222-4222-8222-222222222222', name: 'Series', relative_path: 'Lab/Series', job_count: 0, subproject_count: 0 }
-const run = { kind: 'job', id: 'job-id', name: 'Run', relative_path: 'Lab/Series/Run', revision: 0, source: 'filesystem', state: 'draft' }
+const run = { kind: 'job', id: 'job-id', name: 'Run', relative_path: 'Lab/Series/Run', revision: 0, source: 'filesystem', state: 'draft', updated_at: '2026-12-25T09:11:12Z' }
 const file = { kind: 'file', name: 'условия.txt', relative_path: 'Lab/Series/условия.txt' }
 
 function contents(items: object[], overrides: object = {}) {
   return Response.json({ items, archived: false, folder: null, ancestors: [], has_children: Boolean(items.length), next_cursor: null, ...overrides })
 }
+const listUrl = '/api/v1/projects/contents?limit=25&sort=updated_desc'
 async function open(path = '/projects') {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -48,7 +51,7 @@ test('paginates in both directions and cancels older search and page responses',
   expect(wrapper.get('.project-item .muted').text()).toBe('Проект · 2 расчёта · 1 подпроект')
   await wrapper.get('button[aria-label="Далее"]').trigger('click')
   await flushPromises()
-  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/projects/contents?limit=25&cursor=next-page')
+  expect(fetchMock.mock.calls[1]?.[0]).toBe(listUrl + '&cursor=next-page')
   expect(wrapper.get('.project-list').text()).toContain('Series')
   expect(wrapper.get('.project-item .muted').text()).toBe('Проект · 0 расчётов · 0 подпроектов')
   await wrapper.get('button[aria-label="Назад"]').trigger('click')
@@ -60,7 +63,7 @@ test('paginates in both directions and cancels older search and page responses',
   expect(fetchMock).toHaveBeenCalledTimes(4)
   expect(fetchMock.mock.calls[3]?.[1]?.signal?.aborted).toBe(true)
   await vi.advanceTimersByTimeAsync(250)
-  expect(fetchMock.mock.calls[4]?.[0]).toBe('/api/v1/projects/contents?limit=25&search=Lab')
+  expect(fetchMock.mock.calls[4]?.[0]).toBe(listUrl + '&search=Lab')
 
   respondToPage(contents([series]))
   await flushPromises()
@@ -68,7 +71,35 @@ test('paginates in both directions and cancels older search and page responses',
   expect(wrapper.get('.project-list').text()).not.toContain('Series')
   await search.setValue('')
   await vi.advanceTimersByTimeAsync(250)
-  expect(fetchMock.mock.calls[5]?.[0]).toBe('/api/v1/projects/contents?limit=25')
+  expect(fetchMock.mock.calls[5]?.[0]).toBe(listUrl)
+  wrapper.unmount()
+})
+
+test('changes the update order from the first page and keeps the current search', async () => {
+  vi.useFakeTimers()
+  const older = { ...run, id: 'older', name: 'Older run', updated_at: '2026-12-23T10:00:00Z' }
+  const folder = { folder: series, ancestors: [lab] }
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(contents([run, older], folder))
+    .mockResolvedValueOnce(contents([run], { ...folder, next_cursor: 'next-page' }))
+    .mockResolvedValueOnce(contents([older], folder))
+    .mockResolvedValueOnce(contents([older, run], folder))
+  vi.stubGlobal('fetch', fetchMock)
+  const { wrapper } = await open('/projects?folder=' + series.id)
+  expect(wrapper.get('time').attributes('datetime')).toBe(run.updated_at)
+  expect(wrapper.get('time').text()).toBe(formatDateTime(run.updated_at))
+  const search = wrapper.get('input[aria-label="Поиск в этом проекте"]')
+  await search.setValue('run')
+  await vi.advanceTimersByTimeAsync(250)
+  await wrapper.get('button[aria-label="Далее"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('nav[aria-label="Страницы папки"]').text()).toContain('Страница 2')
+
+  wrapper.getComponent(Select).vm.$emit('update:modelValue', 'updated_asc')
+  await flushPromises()
+  expect(fetchMock.mock.calls[3]?.[0]).toBe('/api/v1/projects/contents?limit=25&sort=updated_asc&parent_id=' + series.id + '&search=run')
+  expect(wrapper.find('nav[aria-label="Страницы папки"]').exists()).toBe(false)
+  expect(wrapper.findAll('.project-item a').map(link => link.text())).toEqual(['Older run', 'Run'])
   wrapper.unmount()
 })
 
@@ -139,7 +170,7 @@ test.each([false, true])('shows the new subproject without filtering (in refresh
   await flushPromises()
 
   expect((search.element as HTMLInputElement).value).toBe('')
-  expect(fetchMock.mock.calls[3]?.[0]).toBe('/api/v1/projects/contents?limit=25&parent_id=' + lab.id)
+  expect(fetchMock.mock.calls[3]?.[0]).toBe(listUrl + '&parent_id=' + lab.id)
   expect(wrapper.findAll('.project-item a').map(link => link.text())).toEqual(['Series'])
   wrapper.unmount()
 })
@@ -148,7 +179,7 @@ test('creates a draft in the resolved working folder, pins it immediately and de
   vi.useFakeTimers()
   let respondToRefresh!: (response: Response) => void
   const refreshed = new Promise<Response>(resolve => { respondToRefresh = resolve })
-  const created = { id: run.id, title: run.name, state: run.state, relative_path: run.relative_path, revision: 0 }
+  const created = { id: run.id, title: run.name, state: run.state, relative_path: run.relative_path, revision: 0, updated_at: run.updated_at }
   const fetchMock = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(contents([file], { folder: series, ancestors: [lab] }))
     .mockResolvedValueOnce(contents([], { folder: series, ancestors: [lab], has_children: true }))
@@ -168,7 +199,7 @@ test('creates a draft in the resolved working folder, pins it immediately and de
   await flushPromises()
   expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/v1/jobs')
   expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({ project_id: series.id, title: 'Run' })
-  expect(fetchMock.mock.calls[3]?.[0]).toBe('/api/v1/projects/contents?limit=25&parent_id=' + series.id)
+  expect(fetchMock.mock.calls[3]?.[0]).toBe(listUrl + '&parent_id=' + series.id)
   expect((search.element as HTMLInputElement).value).toBe('')
   expect(wrapper.get('.project-list').text()).toContain('Run')
   respondToRefresh(contents([run, file], { folder: series, ancestors: [lab] }))

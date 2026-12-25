@@ -1,9 +1,11 @@
 import os
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
+from orca_server.jobs import drafts
 from orca_server.main import create_app
 from orca_server.models.identity import User
 from orca_server.models.jobs import Job, Project
@@ -11,6 +13,46 @@ from test_draft_contract import authenticated
 
 CONTENTS = "/api/v1/projects/contents"
 FILE = "/api/v1/projects/file"
+
+
+def test_updated_order_spans_pages_and_keeps_projects_and_files_in_place(migrated, api_client, monkeypatch):
+    folder = migrated.server.file_root / "projects/Lab"
+    (folder / "Subproject").mkdir(parents=True)
+    (folder / "notes.txt").touch()
+    old_time = datetime(2025, 12, 1, tzinfo=UTC)
+    updated_time = old_time + timedelta(days=2)
+
+    with api_client(create_app(migrated)) as client:
+        auth = authenticated(client)
+        lab, = client.get(CONTENTS).json()["items"]
+        monkeypatch.setattr(drafts, "utcnow", lambda: old_time)
+        for name in ("Run Alpha", "Run Bravo", "Run Zulu"):
+            response = client.post("/api/v1/jobs", headers=auth, json={"project_id": lab["id"], "title": name})
+            response.raise_for_status()
+        zulu = response.json()
+        monkeypatch.setattr(drafts, "utcnow", lambda: updated_time)
+        response = client.patch(f"/api/v1/jobs/{zulu['id']}/draft", headers=auth,
+                                json={"revision": zulu["revision"], "main_input_path": None})
+        response.raise_for_status()
+
+        params = {"parent_id": lab["id"], "limit": 2}
+        newest = client.get(CONTENTS, params={**params, "sort": "updated_desc"}).json()
+        assert [row["name"] for row in newest["items"]] == ["Subproject", "Run Zulu"]
+        assert newest["items"][1]["updated_at"] == response.json()["updated_at"]
+        assert datetime.fromisoformat(newest["items"][1]["updated_at"]) == updated_time
+        cursor = newest["next_cursor"]
+        second = client.get(CONTENTS, params={**params, "sort": "updated_desc", "cursor": cursor}).json()
+        assert [row["name"] for row in second["items"]] == ["Run Alpha", "Run Bravo"]
+        assert all(datetime.fromisoformat(row["updated_at"]) == old_time for row in second["items"])
+        third = client.get(CONTENTS, params={**params, "sort": "updated_desc", "cursor": second["next_cursor"]}).json()
+        assert [row["name"] for row in third["items"]] == ["notes.txt"]
+        oldest = {**params, "sort": "updated_asc", "search": "rUn", "limit": 1}
+        first = client.get(CONTENTS, params=oldest).json()
+        second = client.get(CONTENTS, params={**oldest, "cursor": first["next_cursor"]}).json()
+        third = client.get(CONTENTS, params={**oldest, "cursor": second["next_cursor"]}).json()
+        assert [page["items"][0]["name"] for page in (first, second, third)] == ["Run Alpha", "Run Bravo", "Run Zulu"]
+        assert third["next_cursor"] is None
+        assert client.get(CONTENTS, params={**params, "sort": "updated_asc", "cursor": cursor}).status_code == 422
 
 
 def test_mixed_contents_uses_physical_folders_and_filters_before_paging(migrated, api_client):
@@ -115,6 +157,7 @@ def test_compatibility_rows_use_index_priority(migrated, api_client):
         assert [(row["job_count"], row["subproject_count"]) for row in root] == [(1, 0), (1, 0)]
         jobs = client.get(CONTENTS, params={"parent_id": root[1]["id"]}).json()["items"]
         assert [(row["name"], row["source"]) for row in jobs] == [("Legacy run", "legacy")]
+        assert datetime.fromisoformat(jobs[0]["updated_at"]).tzinfo is not None
         (migrated.server.file_root / "projects/Filesystem/.orca-project.json").write_text("broken")
         assert client.get(CONTENTS, params={"parent_id": current["id"]}).status_code == 409
 

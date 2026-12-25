@@ -65,6 +65,7 @@ class ProjectJobRow(BaseModel):
     relative_path: str | None = None
     revision: int
     state: JobState
+    updated_at: datetime
     source: Literal["filesystem", "legacy"]
 
 

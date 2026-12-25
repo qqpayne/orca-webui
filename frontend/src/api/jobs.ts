@@ -24,7 +24,7 @@ interface ContentsEntity {
 }
 export interface FolderRow extends ContentsEntity { kind: 'project'; virtual: boolean; job_count: number; subproject_count: number }
 export type ProjectPathItem = Pick<FolderRow, 'id' | 'name' | 'virtual' | 'source'>
-export interface JobRow extends ContentsEntity { kind: 'job'; state: string }
+export interface JobRow extends ContentsEntity { kind: 'job'; state: string; updated_at: string }
 export interface FileRow { kind: 'file'; name: string; relative_path: string }
 export type ContentsRow = FolderRow | JobRow | FileRow
 export interface FolderContents extends Page<ContentsRow> {
@@ -54,7 +54,7 @@ export interface Job {
   id: string; title: string; project_id: string | null; project_name: string; state: string
   relative_path?: string | null; archived?: boolean; storage_reason?: string | null
   revision: number; computer_id: string | null; main_input_path: string | null; latest_attempt_id: string | null
-  author: { id: string; username: string } | null; created_at: string; attempts: Attempt[]
+  author: { id: string; username: string } | null; created_at: string; updated_at: string; attempts: Attempt[]
   queue_position: number | null; stop_pending: boolean; archived_at: string | null; dependencies: Dependency[]; block_reason: BlockReason | null
   final_metrics: FinalMetric[]; termination_reason: string | null; finalized_at: string | null; started_at: string | null; process_finished_at: string | null; elapsed_seconds: number | null
 }

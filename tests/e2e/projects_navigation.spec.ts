@@ -58,6 +58,7 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   await search.fill('Длинный')
   const run = page.getByRole('link', { name: longName, exact: true })
   await expect(run).toBeVisible()
+  await expect(page.locator('.project-row').filter({ has: run }).locator('time')).toHaveAttribute('datetime', job.updated_at)
   expect(await run.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   await run.focus()
   await page.keyboard.press('Enter')
@@ -144,6 +145,23 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   await expect(heading).toBeVisible()
   expect(await heading.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   expect(await search.boundingBox()).toEqual(searchPositionWhileLoading)
+
+  const projectId = subprojectUrl.searchParams.get('folder')
+  const jobNames = ['Расчёт А', 'Расчёт Б']
+  for (const title of jobNames) {
+    const result = await page.request.post('/api/v1/jobs', { headers, data: { project_id: projectId, title } })
+    expect(result.status()).toBe(201)
+  }
+  await page.reload()
+  await expect(entries).toHaveText([...jobNames].reverse())
+  const sort = page.getByRole('combobox', { name: 'Сортировка расчётов по обновлению' })
+  await sort.click()
+  await page.getByRole('option', { name: 'Сначала старые' }).click()
+  await expect(entries).toHaveText(jobNames)
+  await sort.click()
+  await page.getByRole('option', { name: 'Сначала новые' }).click()
+  await expect(entries).toHaveText([...jobNames].reverse())
+
   await trail.getByRole('link', { name: 'Проекты', exact: true }).click()
   await expect(page).toHaveURL(/\/projects$/)
   await expect(page.getByRole('heading', { name: 'Проекты', level: 1 })).toBeVisible()

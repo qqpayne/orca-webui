@@ -6,6 +6,7 @@ import Button from 'primevue/button'
 import DataView from 'primevue/dataview'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
+import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import type { MenuItem } from 'primevue/menuitem'
 import {
@@ -13,6 +14,7 @@ import {
   projectFileUrl, statusLabel, type ContentsRow, type FolderContents, type FolderRow, type Job, type JobRow, type ProjectPathItem,
 } from '../api/jobs'
 import { ApiError, errorMessage } from '../api/client'
+import { formatDateTime } from '../dateTime'
 import { projectJobRoute, projectPlace, projectRoute, type ProjectPlace } from '../router'
 import AttachmentDownload from '../components/AttachmentDownload.vue'
 import BreadcrumbHeading from '../components/BreadcrumbHeading.vue'
@@ -31,6 +33,12 @@ const readError = ref('')
 const actionError = ref('')
 const search = ref('')
 const searchLabel = computed(() => place.value.folder ? 'Поиск в этом проекте' : 'Поиск по имени')
+type JobSort = 'updated_desc' | 'updated_asc'
+const jobSortOptions: { value: JobSort; label: string }[] = [
+  { value: 'updated_desc', label: 'Сначала новые' },
+  { value: 'updated_asc', label: 'Сначала старые' },
+]
+const jobSort = ref<JobSort>('updated_desc')
 const cursor = ref<string | null>(null)
 const previous = ref<(string | null)[]>([])
 const nextCursor = computed(() => page.value?.next_cursor)
@@ -41,6 +49,7 @@ const visibleRows = computed(() => {
   if (!created) return loading.value || readError.value ? [] : items
   const matchesCreated = (item: ContentsRow) => item.kind !== 'file' && item.id === created.id
   if (loading.value || readError.value) return [created]
+  if (created.kind === 'job' && items.some(item => item.kind === 'job')) return items
   return [items.find(matchesCreated) ?? created, ...items.filter(item => !matchesCreated(item))]
 })
 const folderPath = computed(() => {
@@ -94,7 +103,7 @@ async function refresh() {
   loading.value = true
   readError.value = ''
   try {
-    const query = new URLSearchParams({ limit: '25' })
+    const query = new URLSearchParams({ limit: '25', sort: jobSort.value })
     if (here.folder) query.set('parent_id', here.folder)
     if (here.archived) query.set('archived', 'true')
     if (search.value) query.set('search', search.value)
@@ -128,6 +137,13 @@ function updateSearch(value: string | undefined) {
   loading.value = true
   readError.value = ''
   searchTimer = setTimeout(refresh, 250)
+}
+
+function updateJobSort(value: JobSort) {
+  jobSort.value = value
+  createdRow.value = null
+  resetPagination()
+  void refresh()
 }
 
 function nextPage() {
@@ -183,7 +199,7 @@ function forgetCreated(item: FolderRow | JobRow) {
 
 function jobRow(job: Job, folder: FolderRow): JobRow {
   return { kind: 'job', id: job.id, name: job.title, relative_path: job.relative_path ?? undefined,
-    revision: job.revision, state: job.state, source: folder.source }
+    revision: job.revision, state: job.state, updated_at: job.updated_at, source: folder.source }
 }
 
 async function writeRow<T>(item: FolderRow | JobRow, write: () => Promise<T>, applied: (result: T) => void) {
@@ -256,7 +272,7 @@ async function saveCreation() {
     if (form.kind === 'job' && folder) {
       const created = await createJob(folder.id, title)
       if (currentPlace.value !== placeAtStart) return
-      createdRow.value = jobRow(created, folder)
+      createdRow.value = jobSort.value === 'updated_desc' ? jobRow(created, folder) : null
     } else if (form.kind === 'project') {
       const created = await createProject(title, description.value, folder?.id)
       if (currentPlace.value !== placeAtStart) return
@@ -311,8 +327,10 @@ onBeforeUnmount(() => {
       <Archive :size="18" /> Архив
     </button>
   </nav>
-  <div class="project-search">
+  <div class="project-filters">
     <InputText :model-value="search" @update:model-value="updateSearch" :aria-label="searchLabel" :placeholder="searchLabel" />
+    <Select :model-value="jobSort" :options="jobSortOptions" option-label="label" option-value="value"
+      aria-label="Сортировка расчётов по обновлению" @update:model-value="updateJobSort" />
   </div>
   <div v-if="actionError" role="alert" class="error-message">{{ actionError }}</div>
   <p v-if="loading" role="status" class="empty-state">Загружается содержимое папки…</p>
@@ -335,7 +353,9 @@ onBeforeUnmount(() => {
             <AttachmentDownload v-else :url="projectFileUrl(item.name, place.folder, place.archived)"
               fallback="Не удалось скачать файл." @error="actionError = $event">{{ item.name }}</AttachmentDownload>
             <div class="muted">
-              {{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }}</template>
+              {{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }} · Обновлено
+                <time :datetime="item.updated_at">{{ formatDateTime(item.updated_at) }}</time>
+              </template>
               <template v-else-if="item.kind === 'project'"> · {{ formatCount(item.job_count, 'расчёт', 'расчёта', 'расчётов') }} · {{ formatCount(item.subproject_count, 'подпроект', 'подпроекта', 'подпроектов') }}</template>
             </div>
           </div>
@@ -408,8 +428,8 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: var(--p-orca-surface-base);
 }
-.project-search { margin-bottom: 16px; }
-.project-search input { max-width: 100%; }
+.project-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.project-filters > * { max-width: 100%; }
 .project-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--p-orca-border-base); border-radius: 10px; background: var(--p-orca-surface-base); }
 .project-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
 .project-row + .project-row { border-top: 1px solid var(--p-orca-border-subtle); }
