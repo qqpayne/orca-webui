@@ -249,51 +249,58 @@ test('does not offer calculation creation inside the archive', async () => {
   wrapper.unmount()
 })
 
-test('renames a folder from its row menu and keeps the dialog open on a name conflict', async () => {
-  const renamed = { ...series, name: 'New Series', relative_path: 'Lab/New Series', revision: 1 }
+const editableRows = [
+  { item: series, folder: lab, path: 'Lab / Series', endpoint: `/api/v1/projects/${series.id}` },
+  { item: run, folder: series, path: 'Lab / Series / Run', endpoint: `/api/v1/jobs/${run.id}` },
+]
+
+test.each(editableRows)('renames $item.name and keeps the dialog open on a name conflict', async ({ item, folder, path, endpoint }) => {
+  const occupiedPath = `${folder.relative_path}/Occupied`
+  const renamed = { ...item, name: 'Renamed', relative_path: `${folder.relative_path}/Renamed`, revision: 1 }
   const fetchMock = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(contents([series], { folder: lab }))
+    .mockResolvedValueOnce(contents([item], { folder }))
     .mockResolvedValueOnce(Response.json({
-      code: 'path_conflict', message: 'Имя занято', details: { relative_path: 'Lab/Occupied' },
+      code: 'path_conflict', message: 'Имя занято', details: { relative_path: occupiedPath },
     }, { status: 409 }))
-    .mockResolvedValueOnce(Response.json(renamed))
-    .mockResolvedValueOnce(contents([renamed], { folder: lab }))
+    .mockResolvedValueOnce(Response.json(item.kind === 'project' ? renamed : { ...renamed, title: renamed.name }))
+    .mockResolvedValueOnce(contents([renamed], { folder }))
   vi.stubGlobal('fetch', fetchMock)
-  const { wrapper } = await open('/projects?folder=' + lab.id)
+  const { wrapper } = await open('/projects?folder=' + folder.id)
   const href = wrapper.get('.project-item a').attributes('href')
-  await wrapper.get('button[aria-label="Действия: Series"]').trigger('click')
+  await wrapper.get(`button[aria-label="Действия: ${item.name}"]`).trigger('click')
   await wrapper.get('[role="menuitem"][aria-label="Переименовать"] a').trigger('click')
 
   const dialog = wrapper.get('[role="dialog"]')
   const input = dialog.get('#rename-name')
-  expect((input.element as HTMLInputElement).value).toBe('Series')
-  expect(dialog.get('.project-form-path').text()).toBe('Lab / Series')
+  expect(dialog.text()).toContain('Переименовать')
+  expect(dialog.get('label[for="rename-name"]').text()).toBe('Новое имя')
+  expect((input.element as HTMLInputElement).value).toBe(item.name)
+  expect(dialog.get('.project-form-path').text()).toBe(path)
   expect(dialog.get('button[aria-label="Сохранить"]').attributes('disabled')).toBeDefined()
 
   await input.setValue('Occupied')
   await dialog.get('form').trigger('submit')
   await flushPromises()
-  expect(dialog.get('[role="alert"]').text()).toContain('Имя занято (Lab/Occupied)')
-  expect(wrapper.get('.project-item a').text()).toBe('Series')
+  expect(dialog.get('[role="alert"]').text()).toContain(`Имя занято (${occupiedPath})`)
+  expect(wrapper.get('.project-item a').text()).toBe(item.name)
 
-  await input.setValue('  New Series  ')
+  await input.setValue('  Renamed  ')
   await dialog.get('form').trigger('submit')
   await flushPromises()
   const [url, request] = fetchMock.mock.calls[2]!
-  expect(url).toBe('/api/v1/projects/' + series.id)
+  expect(url).toBe(item.kind === 'project' ? endpoint : endpoint + '/draft')
   expect(request?.method).toBe('PATCH')
-  expect(JSON.parse(request?.body as string)).toEqual({ name: 'New Series', revision: series.revision })
-  expect(fetchMock.mock.calls[3]?.[0]).toBe(listUrl + '&parent_id=' + lab.id)
+  expect(JSON.parse(request?.body as string)).toEqual({
+    [item.kind === 'project' ? 'name' : 'title']: 'Renamed', revision: item.revision,
+  })
+  expect(fetchMock.mock.calls[3]?.[0]).toBe(listUrl + '&parent_id=' + folder.id)
   expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-  expect(wrapper.get('.project-item a').text()).toBe('New Series')
+  expect(wrapper.get('.project-item a').text()).toBe('Renamed')
   expect(wrapper.get('.project-item a').attributes('href')).toBe(href)
   wrapper.unmount()
 })
 
-test.each([
-  { item: series, folder: lab, heading: 'Архивировать проект?', path: 'Lab / Series', endpoint: 'projects' },
-  { item: run, folder: series, heading: 'Архивировать расчёт?', path: 'Lab / Series / Run', endpoint: 'jobs' },
-])('confirms archiving $item.name and shows errors in the dialog', async ({ item, folder, heading, path, endpoint }) => {
+test.each(editableRows)('confirms archiving $item.name and shows errors in the dialog', async ({ item, folder, path, endpoint }) => {
   const fetchMock = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(contents([item], { folder }))
     .mockResolvedValueOnce(Response.json({ code: 'path_conflict', message: 'Имя занято' }, { status: 409 }))
@@ -308,7 +315,7 @@ test.each([
   }
 
   const dialog = await openArchive()
-  expect(dialog.text()).toContain(heading)
+  expect(dialog.text()).toContain('Архивировать?')
   expect(dialog.get('.project-form-path').text()).toBe(path)
   expect(fetchMock).toHaveBeenCalledTimes(1)
   await dialog.get('button[aria-label="Отмена"]').trigger('click')
@@ -325,10 +332,36 @@ test.each([
   await confirmation.get('form').trigger('submit')
   await flushPromises()
   const [url, request] = fetchMock.mock.calls[2]!
-  expect(url).toBe(`/api/v1/${endpoint}/${item.id}/archive`)
+  expect(url).toBe(endpoint + '/archive')
   expect(request?.method).toBe('POST')
   expect(JSON.parse(request?.body as string)).toEqual({ revision: item.revision, archived: true })
   expect(fetchMock.mock.calls[3]?.[0]).toBe(listUrl + '&parent_id=' + folder.id)
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  expect(wrapper.find('.project-item a').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+test.each(editableRows)('confirms deleting $item.name with the same path format', async ({ item, folder, path, endpoint }) => {
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(contents([item], { folder }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(contents([], { folder }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { wrapper } = await open('/projects?folder=' + folder.id)
+  await wrapper.get(`button[aria-label="Действия: ${item.name}"]`).trigger('click')
+  await wrapper.get('[role="menuitem"][aria-label="Удалить"] a').trigger('click')
+
+  const dialog = wrapper.get('[role="dialog"]')
+  expect(dialog.text()).toContain('Удалить окончательно?')
+  expect(dialog.get('.project-form-path').text()).toBe(path)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  await dialog.get('form').trigger('submit')
+  await flushPromises()
+  const [url, request] = fetchMock.mock.calls[1]!
+  expect(url).toBe(endpoint)
+  expect(request?.method).toBe('DELETE')
+  expect(JSON.parse(request?.body as string)).toEqual({ revision: item.revision, confirm: true })
   expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   expect(wrapper.find('.project-item a').exists()).toBe(false)
   wrapper.unmount()

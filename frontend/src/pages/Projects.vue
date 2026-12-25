@@ -81,24 +81,7 @@ const creationDisabled = computed(() => busy.value || Boolean(place.value.folder
 const canCreateProject = computed(() => !place.value.archived &&
   (!place.value.folder || actionFolder.value?.source === 'filesystem'))
 const canCreateJob = computed(() => !place.value.archived && actionFolder.value && !actionFolder.value.virtual)
-const areaLabel = computed(() => place.value.archived ? 'Архив' : 'Рабочие')
-const editHeading = computed(() => {
-  const form = editForm.value
-  if (!form) return ''
-  const project = form.item.kind === 'project'
-  switch (form.kind) {
-    case 'rename': return project ? 'Переименовать папку' : 'Переименовать черновик'
-    case 'delete': return project ? 'Удалить проект окончательно?' : 'Удалить расчёт окончательно?'
-    case 'archive': return project ? 'Архивировать проект?' : 'Архивировать расчёт?'
-  }
-})
-const editPath = computed(() => {
-  const form = editForm.value
-  if (!form) return ''
-  const { kind, item } = form
-  return kind === 'archive' || (kind === 'rename' && item.kind === 'project')
-    ? displayItemPath(item) : `${areaLabel.value} / ${itemPath(item)}`
-})
+const editHeadings = { rename: 'Переименовать', archive: 'Архивировать?', delete: 'Удалить окончательно?' }
 const rowTypes = { project: 'Проект', job: 'Расчёт', file: 'Файл' }
 const rowIcons = { project: FolderClosed, job: FlaskConical, file: FileText }
 const pluralRules = new Intl.PluralRules('ru-RU')
@@ -431,22 +414,20 @@ onBeforeUnmount(() => {
       <Button type="submit" label="Сохранить" :loading="busy" :disabled="!name.trim()" />
     </form>
   </Dialog>
-  <Dialog :visible="editForm !== null" @update:visible="visible => { if (!visible) editForm = null }" :header="editHeading"
+  <Dialog :visible="editForm !== null" @update:visible="visible => { if (!visible) editForm = null }"
+    :header="editForm ? editHeadings[editForm.kind] : undefined"
     modal :closable="!busy" :close-on-escape="!busy" :style="{ width: 'min(92vw, 480px)' }">
     <form v-if="editForm" class="field-form" @submit.prevent="saveEdit">
-      <p class="project-form-path">{{ editPath }}</p>
+      <p class="project-form-path">{{ displayItemPath(editForm.item) }}</p>
       <template v-if="editForm.kind === 'rename'">
-        <label for="rename-name">{{ editForm.item.kind === 'project' ? 'Новое имя папки' : 'Новое название расчёта' }}</label>
+        <label for="rename-name">Новое имя</label>
         <InputText id="rename-name" v-model="name" required maxlength="256" autofocus />
       </template>
-      <template v-else-if="editForm.kind === 'delete'">
-        <p v-if="editForm.item.kind === 'project'">Будут удалены проект, все вложенные проекты, расчёты и файлы.</p>
-        <p v-else>Будут удалены расчёт, все попытки и файлы расчёта.</p>
-      </template>
-      <p v-else-if="editForm.item.kind === 'project'">Проект и всё его содержимое будут перемещены в архив.</p>
+      <p v-else-if="editForm.kind === 'delete'">Всё содержимое будет удалено без возможности восстановления.</p>
+      <p v-else>Всё содержимое будет перемещено в архив.</p>
       <p v-if="formError" role="alert" class="error-message">{{ formError }}</p>
       <div class="project-actions">
-        <Button label="Отмена" severity="secondary" :disabled="busy" :autofocus="editForm.kind === 'archive'" @click="editForm = null" />
+        <Button label="Отмена" severity="secondary" :disabled="busy" :autofocus="editForm.kind !== 'rename'" @click="editForm = null" />
         <Button v-if="editForm.kind === 'rename'" type="submit" label="Сохранить" :loading="busy"
           :disabled="!name.trim() || name.trim() === editForm.item.name" />
         <Button v-else-if="editForm.kind === 'archive'" type="submit" label="Архивировать" :loading="busy" />
