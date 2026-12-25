@@ -54,7 +54,7 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   await page.getByRole('button', { name: 'Назад' }).click()
   await expect(page.getByRole('link', { name: 'Subfolder 00' })).toBeVisible()
   if (diskFolder) expect(await inventory(diskFolder)).toEqual(before)
-  const search = page.getByRole('textbox', { name: 'Поиск по имени' })
+  const search = page.getByRole('textbox', { name: 'Поиск в этом проекте' })
   await search.fill('Длинный')
   const run = page.getByRole('link', { name: longName, exact: true })
   await expect(run).toBeVisible()

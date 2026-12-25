@@ -25,18 +25,21 @@ def test_mixed_contents_uses_physical_folders_and_filters_before_paging(migrated
         root = client.get(CONTENTS).json()
         assert root["folder"] is None and root["ancestors"] == [] and not root["archived"]
         lab, = root["items"]
-        series, = client.get(CONTENTS, params={"parent_id": lab["id"]}).json()["items"]
+        assert (lab["job_count"], lab["subproject_count"]) == (0, 1)
+        series, = client.get(CONTENTS, params={"parent_id": lab["id"], "search": "series", "limit": 1}).json()["items"]
+        assert (series["job_count"], series["subproject_count"]) == (1, 1)
         draft = client.post("/api/v1/jobs", headers=auth, json={
             "project_id": series["id"], "title": "Draft",
         }).json()
         params = {"parent_id": series["id"], "limit": 2}
         first = client.get(CONTENTS, params=params).json()
-        assert first["folder"] == series and first["ancestors"] == [lab]
+        assert first["folder"] == {**series, "job_count": 2} and first["ancestors"] == [lab]
         assert [(row["kind"], row["name"]) for row in first["items"]] == [
             ("project", "empty"), ("job", "Calculation"),
         ]
         empty = client.get(CONTENTS, params={"parent_id": first["items"][0]["id"]}).json()
         assert not empty["has_children"] and empty["items"] == []
+        assert (empty["folder"]["job_count"], empty["folder"]["subproject_count"]) == (0, 0)
         cursor = first["next_cursor"]
         second = client.get(CONTENTS, params={**params, "cursor": cursor}).json()
         assert [(row["kind"], row["name"]) for row in second["items"]] == [("job", "Draft"), ("file", "a.txt")]
@@ -102,11 +105,14 @@ def test_compatibility_rows_use_index_priority(migrated, api_client):
             user = db.scalar(select(User).where(User.username == "alice"))
             old = db.scalar(select(Project).where(Project.name == "Legacy upgrade fixture"))
             db.add(Project(id=current["id"], name="Shadow", created_by=user.id))
+            db.flush()
             db.add(Job(project_id=old.id, title="Legacy run", author_id=user.id))
+            db.add(Job(project_id=current["id"], title="Legacy run in filesystem project", author_id=user.id))
         root = client.get(CONTENTS).json()["items"]
         assert [(row["name"], row["source"]) for row in root] == [
             ("Filesystem", "filesystem"), ("Legacy upgrade fixture", "legacy"),
         ]
+        assert [(row["job_count"], row["subproject_count"]) for row in root] == [(1, 0), (1, 0)]
         jobs = client.get(CONTENTS, params={"parent_id": root[1]["id"]}).json()["items"]
         assert [(row["name"], row["source"]) for row in jobs] == [("Legacy run", "legacy")]
         (migrated.server.file_root / "projects/Filesystem/.orca-project.json").write_text("broken")

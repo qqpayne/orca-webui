@@ -54,6 +54,8 @@ class ProjectFolderRow(ProjectPathItem):
     kind: Literal["project"] = "project"
     relative_path: str | None = None
     revision: int
+    job_count: int = 0
+    subproject_count: int = 0
 
 
 class ProjectJobRow(BaseModel):

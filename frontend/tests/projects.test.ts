@@ -4,8 +4,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Projects from '../src/pages/Projects.vue'
 
-const lab = { kind: 'project', id: '11111111-1111-4111-8111-111111111111', name: 'Lab', relative_path: 'Lab', revision: 0, source: 'filesystem', virtual: false }
-const series = { ...lab, id: '22222222-2222-4222-8222-222222222222', name: 'Series', relative_path: 'Lab/Series' }
+const lab = { kind: 'project', id: '11111111-1111-4111-8111-111111111111', name: 'Lab', relative_path: 'Lab', revision: 0, source: 'filesystem', virtual: false, job_count: 2, subproject_count: 1 }
+const series = { ...lab, id: '22222222-2222-4222-8222-222222222222', name: 'Series', relative_path: 'Lab/Series', job_count: 0, subproject_count: 0 }
 const run = { kind: 'job', id: 'job-id', name: 'Run', relative_path: 'Lab/Series/Run', revision: 0, source: 'filesystem', state: 'draft' }
 const file = { kind: 'file', name: 'условия.txt', relative_path: 'Lab/Series/условия.txt' }
 
@@ -45,10 +45,12 @@ test('paginates in both directions and cancels older search and page responses',
   vi.stubGlobal('fetch', fetchMock)
   const { wrapper } = await open()
   const search = wrapper.get('input[aria-label="Поиск по имени"]')
+  expect(wrapper.get('.project-item .muted').text()).toBe('Проект · 2 расчёта · 1 подпроект')
   await wrapper.get('button[aria-label="Далее"]').trigger('click')
   await flushPromises()
   expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/projects/contents?limit=25&cursor=next-page')
   expect(wrapper.get('.project-list').text()).toContain('Series')
+  expect(wrapper.get('.project-item .muted').text()).toBe('Проект · 0 расчётов · 0 подпроектов')
   await wrapper.get('button[aria-label="Назад"]').trigger('click')
   await flushPromises()
   await wrapper.get('button[aria-label="Далее"]').trigger('click')
@@ -110,7 +112,7 @@ test('shows a folder error with its path and distinguishes empty folders from em
   await wrapper.get('button[aria-label="Повторить"]').trigger('click')
   await flushPromises()
   expect(wrapper.text()).toContain('Папка пуста.')
-  await wrapper.get('input[aria-label="Поиск по имени"]').setValue('missing')
+  await wrapper.get('input[aria-label="Поиск в этом проекте"]').setValue('missing')
   await vi.advanceTimersByTimeAsync(250)
   expect(wrapper.text()).toContain('Совпадений нет.')
   expect(wrapper.text()).not.toContain('Папка пуста.')
@@ -127,7 +129,8 @@ test.each([false, true])('shows the new subproject without filtering (in refresh
     .mockResolvedValueOnce(contents(inPage ? [series] : [], { ...folder, has_children: true }))
   vi.stubGlobal('fetch', fetchMock)
   const { wrapper } = await open('/projects?folder=' + lab.id)
-  const search = wrapper.get('input[aria-label="Поиск по имени"]')
+  const search = wrapper.get('input[aria-label="Поиск в этом проекте"]')
+  expect(search.attributes('placeholder')).toBe('Поиск в этом проекте')
   await search.setValue('Другой проект')
   await vi.advanceTimersByTimeAsync(250)
   await wrapper.get('button[aria-label="Создать подпроект"]').trigger('click')
@@ -154,7 +157,7 @@ test('creates a draft in the resolved working folder, pins it immediately and de
     .mockResolvedValueOnce(contents([file], { folder: series, ancestors: [lab] }))
   vi.stubGlobal('fetch', fetchMock)
   const { wrapper } = await open('/projects?folder=' + series.id)
-  const search = wrapper.get('input[aria-label="Поиск по имени"]')
+  const search = wrapper.get('input[aria-label="Поиск в этом проекте"]')
   await search.setValue('something')
   await vi.advanceTimersByTimeAsync(250)
   await wrapper.get('button[aria-label="Создать расчёт"]').trigger('click')

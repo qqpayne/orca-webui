@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 
 from orca_server.api import dto
 from orca_server.auth.dependencies import browser_user
@@ -212,6 +212,30 @@ def project_files(root: Path, path: str):
         raise folder_unavailable(path, str(exc)) from exc
 
 
+def populate_folder_counts(db, index: TreeIndex, folders: list[dto.ProjectFolderRow], archived: bool,
+                           legacy_jobs: Select[tuple[Job]] | None) -> None:
+    by_id = {folder.id: folder for folder in folders}
+    if not by_id:
+        return
+    for folder in folders:
+        folder.job_count = 0
+        folder.subproject_count = 0
+    for entry in index.entries.values():
+        folder = by_id.get(entry.parent_id)
+        if folder is None or entry.archived != archived or index.problem(entry.id):
+            continue
+        if isinstance(entry.record, JobRecord):
+            folder.job_count += 1
+        elif isinstance(entry.record, ProjectRecord) or entry.record is None:
+            folder.subproject_count += 1
+    if legacy_jobs is not None:
+        counts = legacy_jobs.with_only_columns(Job.project_id, func.count(Job.id)).where(
+            Job.project_id.in_(by_id),
+        ).group_by(Job.project_id)
+        for project_id, count in db.execute(counts):
+            by_id[project_id].job_count += count
+
+
 def contents_key(row: dto.ProjectContentsRow) -> tuple[int, str, str, str]:
     if isinstance(row, dto.ProjectFileRow):
         return 2, row.name.casefold(), row.name, row.relative_path
@@ -252,31 +276,38 @@ def project_contents(
                                               relative_path=entry.relative_path))
             elif isinstance(record, ProjectRecord) or record is None:
                 rows.append(folder_row(entry))
+        legacy_jobs = None
         if legacy:
             indexed = set(index.entries) | set(index.unavailable)
+            area = Job.archived_at.is_not(None) if archived else Job.archived_at.is_(None)
+            legacy_jobs = select(Job).where(area, Job.id.not_in(indexed))
             if parent_id is None:
                 query = select(Project).where(Project.id.not_in(indexed))
                 if archived:
-                    project_ids = select(Job.project_id).where(Job.archived_at.is_not(None), Job.id.not_in(indexed))
-                    query = query.where(Project.id.in_(project_ids))
+                    query = query.where(Project.id.in_(legacy_jobs.with_only_columns(Job.project_id)))
                 rows.extend(legacy_folder_row(project) for project in db.scalars(query))
-            elif parent_id is not None:
-                area = Job.archived_at.is_not(None) if archived else Job.archived_at.is_(None)
+            else:
                 rows.extend(dto.ProjectJobRow(kind="job", id=job.id, name=job.title, state=job.state,
                                               revision=job.revision, source="legacy")
-                            for job in db.scalars(select(Job).where(Job.project_id == parent_id, area,
-                                                                   Job.id.not_in(indexed))))
+                            for job in db.scalars(legacy_jobs.where(Job.project_id == parent_id)))
         if location.directory is not None:
             rows.extend(project_files(request.app.state.settings.server.file_root, location.directory))
-    folded_search = search.casefold()
-    matches = sorted((row for row in rows if folded_search in row.name.casefold()), key=contents_key)
-    if boundary is not None:
-        matches = [row for row in matches if contents_key(row) > boundary]
-    next_cursor = None
-    if len(matches) > limit:
-        next_cursor = urlsafe_b64encode(json.dumps([context, contents_key(matches[limit - 1])]).encode()).decode()
+
+        folded_search = search.casefold()
+        matches = sorted((row for row in rows if folded_search in row.name.casefold()), key=contents_key)
+        if boundary is not None:
+            matches = [row for row in matches if contents_key(row) > boundary]
+        items = matches[:limit]
+        folders = [*location.ancestors, *(row for row in items if isinstance(row, dto.ProjectFolderRow))]
+        if location.folder is not None:
+            folders.append(location.folder)
+        populate_folder_counts(db, index, folders, archived, legacy_jobs)
+
+        next_cursor = None
+        if len(matches) > limit:
+            next_cursor = urlsafe_b64encode(json.dumps([context, contents_key(items[-1])]).encode()).decode()
     return dto.ProjectContents(archived=archived, folder=location.folder, ancestors=location.ancestors,
-                               items=matches[:limit], has_children=bool(rows), next_cursor=next_cursor)
+                               items=items, has_children=bool(rows), next_cursor=next_cursor)
 
 
 @router.get("/projects/file", response_class=StreamingResponse, responses=dto.FILE_RESPONSE)

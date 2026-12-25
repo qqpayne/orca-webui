@@ -22,7 +22,7 @@ interface ContentsEntity {
   revision: number
   source: 'filesystem' | 'legacy'
 }
-export interface FolderRow extends ContentsEntity { kind: 'project'; virtual: boolean }
+export interface FolderRow extends ContentsEntity { kind: 'project'; virtual: boolean; job_count: number; subproject_count: number }
 export type ProjectPathItem = Pick<FolderRow, 'id' | 'name' | 'virtual' | 'source'>
 export interface JobRow extends ContentsEntity { kind: 'job'; state: string }
 export interface FileRow { kind: 'file'; name: string; relative_path: string }

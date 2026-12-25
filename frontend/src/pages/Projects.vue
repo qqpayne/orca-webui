@@ -30,6 +30,7 @@ const loading = ref(false)
 const readError = ref('')
 const actionError = ref('')
 const search = ref('')
+const searchLabel = computed(() => place.value.folder ? 'Поиск в этом проекте' : 'Поиск по имени')
 const cursor = ref<string | null>(null)
 const previous = ref<(string | null)[]>([])
 const nextCursor = computed(() => page.value?.next_cursor)
@@ -75,6 +76,7 @@ const canCreateJob = computed(() => !place.value.archived && actionFolder.value 
 const areaLabel = computed(() => place.value.archived ? 'Архив' : 'Рабочие')
 const rowTypes = { project: 'Проект', job: 'Расчёт', file: 'Файл' }
 const rowIcons = { project: FolderClosed, job: FlaskConical, file: FileText }
+const pluralRules = new Intl.PluralRules('ru-RU')
 const terminalStates = ['succeeded', 'failed', 'interrupted', 'cancelled']
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
@@ -144,6 +146,11 @@ function previousPage() {
 }
 
 function rowKey(item: ContentsRow) { return item.kind === 'file' ? `file:${item.relative_path}` : item.id }
+
+function formatCount(count: number, one: string, few: string, many: string) {
+  const form = pluralRules.select(count)
+  return `${count} ${form === 'one' ? one : form === 'few' ? few : many}`
+}
 
 function rowActions(item: FolderRow | JobRow): MenuItem[] {
   if (item.kind === 'project' ? item.virtual || item.source === 'legacy'
@@ -254,7 +261,8 @@ async function saveCreation() {
       const created = await createProject(title, description.value, folder?.id)
       if (currentPlace.value !== placeAtStart) return
       const row: FolderRow = { kind: 'project', id: created.id, name: created.name, source: 'filesystem',
-        virtual: false, relative_path: created.relative_path ?? undefined, revision: created.revision ?? 0 }
+        virtual: false, relative_path: created.relative_path ?? undefined, revision: created.revision ?? 0,
+        job_count: created.job_count, subproject_count: 0 }
       knownPaths.set(placeKey({ ...place.value, folder: row.id }), [...folderPath.value, row])
       createdRow.value = row
     }
@@ -304,7 +312,7 @@ onBeforeUnmount(() => {
     </button>
   </nav>
   <div class="project-search">
-    <InputText :model-value="search" @update:model-value="updateSearch" aria-label="Поиск по имени" placeholder="Поиск по имени" />
+    <InputText :model-value="search" @update:model-value="updateSearch" :aria-label="searchLabel" :placeholder="searchLabel" />
   </div>
   <div v-if="actionError" role="alert" class="error-message">{{ actionError }}</div>
   <p v-if="loading" role="status" class="empty-state">Загружается содержимое папки…</p>
@@ -326,7 +334,10 @@ onBeforeUnmount(() => {
             <RouterLink v-else-if="item.kind === 'job'" :to="projectJobRoute(item.id, place)" class="table-link">{{ item.name }}</RouterLink>
             <AttachmentDownload v-else :url="projectFileUrl(item.name, place.folder, place.archived)"
               fallback="Не удалось скачать файл." @error="actionError = $event">{{ item.name }}</AttachmentDownload>
-            <div class="muted">{{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }}</template></div>
+            <div class="muted">
+              {{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }}</template>
+              <template v-else-if="item.kind === 'project'"> · {{ formatCount(item.job_count, 'расчёт', 'расчёта', 'расчётов') }} · {{ formatCount(item.subproject_count, 'подпроект', 'подпроекта', 'подпроектов') }}</template>
+            </div>
           </div>
           <div v-if="item.kind !== 'file'" class="project-actions">
             <TreeDownload v-if="item.source === 'filesystem'" :kind="item.kind === 'project' ? 'projects' : 'jobs'"
