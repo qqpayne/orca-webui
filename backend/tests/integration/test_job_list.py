@@ -85,8 +85,14 @@ def test_discovered_calculation_exposes_inputs_and_stable_uuid(migrated, api_cli
         assert job["relative_path"] == "Study/Imported"
         assert job["main_input_path"] == "main.inp"
         path = f"/api/v1/jobs/{job['id']}"
-        assert client.get(path).json() == job
+        expected_detail = {
+            **job,
+            "project_path": [
+                {"id": job["project_id"], "name": "Study", "source": "filesystem", "virtual": False},
+            ],
+        }
+        assert client.get(path).json() == expected_detail
         assert client.get(path + "/input/files", params={"relative_path": "main.inp"}).content == b"! SP\n"
     with api_client(create_app(migrated)) as client:
         authenticated(client)
-        assert client.get(path).json() == job
+        assert client.get(path).json() == expected_detail
