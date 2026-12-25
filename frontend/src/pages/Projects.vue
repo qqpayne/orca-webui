@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { FileText, FlaskConical, FolderClosed } from '@lucide/vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Archive, FileText, FlaskConical, FolderClosed, FolderOpen } from '@lucide/vue'
 import Breadcrumb from 'primevue/breadcrumb'
 import Button from 'primevue/button'
 import DataView from 'primevue/dataview'
@@ -20,6 +20,7 @@ import ProjectRowMenu from '../components/ProjectRowMenu.vue'
 import TreeDownload from '../components/TreeDownload.vue'
 
 const route = useRoute()
+const router = useRouter()
 const place = computed(() => projectPlace(route.query))
 function placeKey(value: ProjectPlace) { return `${value.archived}:${value.folder ?? ''}` }
 const currentPlace = computed(() => placeKey(place.value))
@@ -291,9 +292,13 @@ onBeforeUnmount(() => {
     </div>
   </header>
 
-  <nav aria-label="Область проектов" class="button-group">
-    <RouterLink :to="projectRoute({ archived: false })" class="table-link" :aria-current="!place.archived ? 'true' : 'false'">Рабочие</RouterLink>
-    <RouterLink :to="projectRoute({ archived: true })" class="table-link" :aria-current="place.archived ? 'true' : 'false'">Архив</RouterLink>
+  <nav aria-label="Область проектов" class="project-areas">
+    <button type="button" class="nav-item" :aria-pressed="!place.archived" @click="router.push(projectRoute({ archived: false }))">
+      <FolderOpen :size="18" /> Рабочие
+    </button>
+    <button type="button" class="nav-item" :aria-pressed="place.archived" @click="router.push(projectRoute({ archived: true }))">
+      <Archive :size="18" /> Архив
+    </button>
   </nav>
   <Breadcrumb :model="breadcrumbs" aria-label="Путь проекта" class="project-breadcrumb">
     <template #item="{ item }">
@@ -389,6 +394,17 @@ onBeforeUnmount(() => {
 .project-heading .project-actions { flex-wrap: wrap; }
 @media (max-width: 800px) {
   .project-heading { display: grid; grid-template-rows: auto minmax(2.5rem, auto); }
+}
+.project-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: fit-content;
+  margin-bottom: 16px;
+  padding: 4px;
+  border: 1px solid #dbe2e5;
+  border-radius: 10px;
+  background: #fff;
 }
 .project-breadcrumb { margin-bottom: 16px; padding-inline: 0; overflow: visible; }
 .project-breadcrumb :deep(ol) { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }

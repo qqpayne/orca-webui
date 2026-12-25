@@ -36,10 +36,10 @@ async function logout() {
         <span>ORCA WebUI</span>
       </RouterLink>
       <nav aria-label="Главное меню">
-        <RouterLink to="/dashboard"><LayoutDashboard :size="18" /> Обзор</RouterLink>
-        <RouterLink to="/projects"><FolderClosed :size="18" /> Проекты</RouterLink>
-        <RouterLink to="/jobs"><FlaskConical :size="18" /> Расчёты</RouterLink>
-        <RouterLink to="/computers"><Monitor :size="18" /> Компьютеры</RouterLink>
+        <RouterLink to="/dashboard" class="nav-item"><LayoutDashboard :size="18" /> Обзор</RouterLink>
+        <RouterLink to="/projects" class="nav-item"><FolderClosed :size="18" /> Проекты</RouterLink>
+        <RouterLink to="/jobs" class="nav-item"><FlaskConical :size="18" /> Расчёты</RouterLink>
+        <RouterLink to="/computers" class="nav-item"><Monitor :size="18" /> Компьютеры</RouterLink>
       </nav>
     </aside>
     <div class="workspace">

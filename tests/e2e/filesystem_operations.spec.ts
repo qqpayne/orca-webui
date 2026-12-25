@@ -113,7 +113,7 @@ test('creates and manages the intended calculation beyond the first page in an i
   await menu(renamed).click()
   await action('Архивировать').click()
   await expect(menu(renamed)).toHaveCount(0)
-  await page.getByRole('navigation', { name: 'Область проектов' }).getByRole('link', { name: 'Архив' }).click()
+  await page.getByRole('navigation', { name: 'Область проектов' }).getByRole('button', { name: 'Архив' }).click()
   await search.fill(left.name)
   await page.getByRole('link', { name: left.name, exact: true }).click()
   await page.getByRole('link', { name: 'Series', exact: true }).click()

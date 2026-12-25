@@ -44,7 +44,7 @@ test('shared terminal history archive and confirmed delete', async ({ twoContext
     await expect(menu).toHaveCount(0)
     await alice.goto(`/jobs?view=archived&project=${project.id}`)
     await expect(alice.getByRole('link', { name: title, exact: true })).toBeVisible()
-    await bob.getByRole('link', { name: 'Архив', exact: true }).click()
+    await bob.getByRole('button', { name: 'Архив', exact: true }).click()
     await bob.getByRole('textbox', { name: 'Поиск по имени' }).fill(project.name)
     await bob.getByRole('link', { name: project.name, exact: true }).click()
     await menu.click()
