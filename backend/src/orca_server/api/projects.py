@@ -177,7 +177,8 @@ def project_location(db, index: TreeIndex, parent_id: UUID | None, archived: boo
     if parent_id is None:
         return ProjectLocation(None, [], "archive" if archived else "projects")
     entry = index.entries.get(parent_id)
-    if entry is not None and (entry.archived != archived or isinstance(entry.record, JobRecord)):
+    if entry is not None and (entry.archived != archived
+                              or (entry.record is not None and not isinstance(entry.record, ProjectRecord))):
         raise ApiError(404, "project_not_found", "Project not found in this area")
     if problem := index.problem(parent_id):
         path, reason = problem
@@ -191,7 +192,7 @@ def project_location(db, index: TreeIndex, parent_id: UUID | None, archived: boo
             ancestors.append(folder_row(ancestor))
             ancestor_id = ancestor.parent_id
         return ProjectLocation(folder_row(entry), ancestors[::-1], entry.path)
-    if legacy and not archived and parent_id not in index.unavailable:
+    if legacy and parent_id not in index.unavailable:
         if project := db.get(Project, parent_id):
             return ProjectLocation(legacy_folder_row(project), [], None)
     raise ApiError(404, "project_not_found", "Project not found in this area")
@@ -258,10 +259,12 @@ def project_contents(
                 rows.append(folder_row(entry))
         if legacy:
             indexed = set(index.entries) | set(index.unavailable)
-            if parent_id is None and not archived:
-                rows.extend(legacy_folder_row(project) for project in db.scalars(
-                    select(Project).where(Project.id.not_in(indexed))
-                ))
+            if parent_id is None:
+                query = select(Project).where(Project.id.not_in(indexed))
+                if archived:
+                    project_ids = select(Job.project_id).where(Job.archived_at.is_not(None), Job.id.not_in(indexed))
+                    query = query.where(Project.id.in_(project_ids))
+                rows.extend(legacy_folder_row(project) for project in db.scalars(query))
             elif parent_id is not None:
                 area = Job.archived_at.is_not(None) if archived else Job.archived_at.is_(None)
                 rows.extend(dto.ProjectJobRow(kind="job", id=job.id, name=job.title, state=job.state,

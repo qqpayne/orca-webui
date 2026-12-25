@@ -1,3 +1,9 @@
+import pytest
+from sqlalchemy import select
+
+from orca_server.db import utcnow
+from orca_server.models.identity import Computer
+from orca_server.models.jobs import Job, Project
 from orca_server.main import create_app
 from test_draft_contract import authenticated
 
@@ -75,3 +81,74 @@ def test_archived_projects_keep_full_paths_and_require_original_parent(migrated,
         assert {item["relative_path"] for item in archived} == {"East/Shared", "West/Shared"}
         assert (root / "archive/East/Shared/.orca-project.json").is_file()
         assert (root / "archive/West/Shared/.orca-project.json").is_file()
+
+
+def test_contents_distinguishes_archived_projects_and_physical_job_parents(migrated, api_client):
+    app = create_app(migrated)
+    contents = "/api/v1/projects/contents"
+    with api_client(app) as client:
+        auth = authenticated(client)
+
+        def create_project(name, parent_id=None):
+            response = client.post("/api/v1/projects", headers=auth, json={"name": name, "parent_id": parent_id})
+            response.raise_for_status()
+            return response.json()
+
+        def move(kind, item, archived=True):
+            response = client.post(f"/api/v1/{kind}/{item['id']}/archive", headers=auth,
+                                   json={"revision": item["revision"], "archived": archived})
+            response.raise_for_status()
+            return response.json()
+
+        east, west = create_project("East"), create_project("West")
+        east_shared = create_project("Shared", east["id"])
+        west_shared = create_project("Shared", west["id"])
+
+        def draft(project):
+            response = client.post("/api/v1/jobs", headers=auth, json={"project_id": project["id"], "title": "Run"})
+            response.raise_for_status()
+            return response.json()
+
+        east_job = draft(east_shared)
+        west_job = draft(west_shared)
+        move("projects", east_shared)
+        archived_job = move("jobs", west_job)
+
+        params = {"archived": True}
+        root = client.get(contents, params=params).json()
+        east_archive, west_archive = root["items"]
+        assert all(item["virtual"] for item in (east_archive, west_archive))
+        east_page = client.get(contents, params={**params, "parent_id": east_archive["id"]}).json()
+        east_folder, = east_page["items"]
+        west_page = client.get(contents, params={**params, "parent_id": west_archive["id"]}).json()
+        west_folder, = west_page["items"]
+        assert east_folder["id"] == east_shared["id"] and not east_folder["virtual"]
+        assert west_folder["id"] != west_shared["id"] and west_folder["virtual"]
+        for ancestor, folder, job in ((east_archive, east_folder, east_job), (west_archive, west_folder, west_job)):
+            result = client.get(contents, params={**params, "parent_id": folder["id"]}).json()
+            assert result["ancestors"] == [ancestor]
+            row, = result["items"]
+            assert row["id"] == job["id"] and row["relative_path"] == f"{folder['relative_path']}/Run"
+        restored = move("jobs", archived_job, archived=False)
+        assert restored["project_id"] == west_shared["id"]
+        assert restored["relative_path"] == "West/Shared/Run"
+
+
+@pytest.mark.legacy_storage
+def test_archived_legacy_job_appears_under_its_original_project(migrated, api_client):
+    app = create_app(migrated)
+    with api_client(app) as client:
+        authenticated(client)
+        with app.state.sessions.begin() as db:
+            project = db.scalar(select(Project).where(Project.name == "Legacy upgrade fixture"))
+            node = db.scalar(select(Computer).where(Computer.name == "node-one"))
+            job = Job(title="Legacy finished", project_id=project.id, author_id=project.created_by,
+                      state="succeeded", computer_id=node.id, main_input_path="test.inp", archived_at=utcnow())
+            db.add(job)
+        root = client.get("/api/v1/projects/contents", params={"archived": True}).json()
+        folder, = root["items"]
+        assert folder["id"] == str(project.id) and folder["source"] == "legacy"
+        page = client.get("/api/v1/projects/contents", params={"archived": True, "parent_id": str(project.id)}).json()
+        row, = page["items"]
+        assert row["id"] == str(job.id) and row["source"] == "legacy"
+        assert "relative_path" not in row

@@ -1,39 +1,94 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect } from '../../frontend/tests/twoContexts'
 
-test('archive a project, download one ZIP and restore it from the archive', async ({ twoContexts }) => {
-  const page = await twoContexts[0].newPage()
+test.use({ hasTouch: true })
+
+test('archives a project and a calculation, downloads their ZIPs and returns both to their original paths', async ({ page }) => {
   await page.goto('/login')
   await page.getByLabel('Имя пользователя').fill(process.env.ORCA_TEST_USERNAME ?? 'researcher-one')
   await page.getByLabel('Пароль').fill(process.env.ORCA_TEST_PASSWORD ?? 'alice-password')
   await page.getByRole('button', { name: 'Войти' }).click()
   await expect(page).toHaveURL(/dashboard/)
-  await page.goto('/projects')
-  const name = `Archive ${randomUUID()}`
-  await page.getByRole('button', { name: 'Создать проект' }).click()
-  await page.getByLabel('Название проекта').fill(name)
-  await page.getByRole('button', { name: 'Сохранить' }).click()
-  const card = page.locator('.project-card').filter({ has: page.getByRole('heading', { name, exact: true }) })
-  await card.getByRole('button', { name: 'Архивировать' }).click()
-  await expect(card).toHaveCount(0)
-  await page.getByRole('button', { name: 'Архив', exact: true }).click()
-  await page.getByLabel('Поиск проекта').fill(name)
-  await expect(card).toBeVisible()
+  const session = await (await page.request.get('/api/v1/session')).json()
+  const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': session.csrf_token }
+  async function createProject(name: string, parent_id?: string) {
+    const response = await page.request.post('/api/v1/projects', { headers, data: { name, parent_id } })
+    expect(response.status(), await response.text()).toBe(201)
+    return response.json()
+  }
+
+  const east = await createProject(`East ${randomUUID()}`)
+  const west = await createProject(`West ${randomUUID()}`)
+  const eastShared = await createProject('Shared', east.id)
+  const westShared = await createProject('Shared', west.id)
+  const response = await page.request.post('/api/v1/jobs', { headers, data: { project_id: westShared.id, title: 'Run' } })
+  expect(response.status()).toBe(201)
+  const job = await response.json()
+  const menuButton = (name: string) => page.getByRole('button', { name: `Действия: ${name}`, exact: true })
+  const action = (name: string) => page.getByRole('menuitem', { name, exact: true })
+  const row = (name: string) => page.getByRole('listitem').filter({ has: page.getByRole('link', { name, exact: true }) })
+
+  await page.goto('/projects?folder=' + east.id)
+  await menuButton('Shared').focus()
+  await page.keyboard.press('Enter')
+  await expect(action('Архивировать')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(action('Архивировать')).toHaveCount(0)
+  await expect(menuButton('Shared')).toBeFocused()
+  await menuButton('Shared').tap()
+  await action('Архивировать').click()
+  await expect(row('Shared')).toHaveCount(0)
+
+  await page.goto('/projects?folder=' + westShared.id)
+  await menuButton('Run').tap()
+  await action('Архивировать').click()
+  await expect(row('Run')).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Область проектов' }).getByRole('link', { name: 'Архив' }).click()
+  await expect(page).toHaveURL(/\/projects\?archived=true$/)
+  const search = page.getByRole('textbox', { name: 'Поиск по имени' })
+  await search.fill(west.name)
+  const westRow = row(west.name)
+  await expect(westRow).toBeVisible()
+  await expect(westRow.getByRole('button')).toHaveCount(0)
+  await westRow.getByRole('link', { name: west.name, exact: true }).click()
+  await row('Shared').getByRole('link', { name: 'Shared', exact: true }).click()
+  await expect(menuButton('Run')).toBeVisible()
+  const archiveUrl = page.url()
+  await page.goto(archiveUrl)
+  const trail = page.getByRole('navigation', { name: 'Путь проекта' })
+  await expect(trail.getByRole('link', { name: west.name })).toBeVisible()
+  const runZip = page.waitForEvent('download')
+  await row('Run').getByRole('link', { name: 'Скачать' }).click()
+  expect((await runZip).suggestedFilename()).toBe('Run.zip')
+  await menuButton('Run').tap()
+  await action('Вернуть из архива').click()
+  await expect(row('Run')).toHaveCount(0)
+  expect((await (await page.request.get('/api/v1/jobs/' + job.id)).json()).relative_path).toBe(westShared.relative_path + '/Run')
+
+  await page.getByRole('navigation', { name: 'Область проектов' }).getByRole('link', { name: 'Архив' }).click()
+  await search.fill(east.name)
+  await row(east.name).getByRole('link', { name: east.name, exact: true }).click()
   await page.route('**/api/v1/projects/*/download', route => route.fulfill({
-    status: 503,
-    json: { code: 'download_unavailable', message: 'Не удалось подготовить ZIP' },
+    status: 503, json: { code: 'download_unavailable', message: 'Не удалось подготовить ZIP' },
   }), { times: 1 })
-  await card.getByRole('link', { name: 'Скачать' }).click()
+  await row('Shared').getByRole('link', { name: 'Скачать' }).click()
   await expect(page.getByRole('alert')).toHaveText('Не удалось подготовить ZIP')
-  const download = page.waitForEvent('download')
-  await card.getByRole('link', { name: 'Скачать' }).click()
-  expect((await download).suggestedFilename()).toBe(name + '.zip')
-  await page.route('**/api/v1/projects/*/archive', route => route.fulfill({
-    status: 409,
-    json: { code: 'destination_exists', message: 'Путь уже занят', details: { relative_path: name } },
-  }), { times: 1 })
-  await card.getByRole('button', { name: 'Вернуть' }).click()
-  await expect(page.getByRole('alert')).toHaveText(`Путь уже занят (${name})`)
-  await card.getByRole('button', { name: 'Вернуть' }).click()
-  await expect(card).toHaveCount(0)
+  const projectZip = page.waitForEvent('download')
+  await row('Shared').getByRole('link', { name: 'Скачать' }).click()
+  expect((await projectZip).suggestedFilename()).toBe('Shared.zip')
+  const conflicting = await createProject('Shared', east.id)
+  await menuButton('Shared').tap()
+  await action('Вернуть из архива').click()
+  await expect(page.getByRole('alert')).toContainText(eastShared.relative_path)
+  await expect(menuButton('Shared')).toBeVisible()
+
+  const removed = await page.request.delete('/api/v1/projects/' + conflicting.id, {
+    headers, data: { revision: conflicting.revision, confirm: true },
+  })
+  expect(removed.status()).toBe(204)
+  await menuButton('Shared').tap()
+  await action('Вернуть из архива').click()
+  await expect(row('Shared')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Рабочие', exact: true }).click()
+  await expect(page).toHaveURL(/\/projects$/)
 })

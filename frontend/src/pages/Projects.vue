@@ -7,13 +7,15 @@ import DataView from 'primevue/dataview'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
+import type { MenuItem } from 'primevue/menuitem'
 import {
-  archiveProject, createProject, deleteProject, projectContents, projectFileUrl, statusLabel,
-  type ContentsRow, type FolderContents, type FolderRow,
+  archiveJob, archiveProject, createProject, deleteProject, projectContents, projectFileUrl, statusLabel,
+  type ContentsRow, type FolderContents, type FolderRow, type JobRow,
 } from '../api/jobs'
-import { errorMessage } from '../api/client'
+import { ApiError, errorMessage } from '../api/client'
 import { projectJobRoute, projectPlace, projectRoute, type ProjectPlace } from '../router'
 import AttachmentDownload from '../components/AttachmentDownload.vue'
+import ProjectRowMenu from '../components/ProjectRowMenu.vue'
 import TreeDownload from '../components/TreeDownload.vue'
 
 const route = useRoute()
@@ -51,6 +53,7 @@ const canCreateProject = computed(() => !place.value.archived &&
   (!place.value.folder || page.value?.folder?.source === 'filesystem'))
 const rowTypes = { project: 'Проект', job: 'Расчёт', file: 'Файл' }
 const rowIcons = { project: '📁', job: '⚗', file: '📄' }
+const terminalStates = ['succeeded', 'failed', 'interrupted', 'cancelled']
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 
@@ -114,19 +117,37 @@ function previousPage() {
 
 function rowKey(item: ContentsRow) { return item.kind === 'file' ? item.relative_path : item.id }
 
-async function changeProject(project: FolderRow, remove: boolean) {
+function rowActions(item: FolderRow | JobRow): MenuItem[] {
+  if (item.kind === 'project' ? item.virtual || item.source === 'legacy'
+    : !terminalStates.includes(item.state) && !(item.source === 'filesystem' && item.state === 'draft')) return []
+
+  const actions: MenuItem[] = [{
+    label: place.value.archived ? 'Вернуть из архива' : 'Архивировать',
+    command: () => {
+      const destination = !place.value.archived
+      void writeRow(item, () => item.kind === 'project' ? archiveProject(item, destination) : archiveJob(item, destination))
+    },
+  }]
+  if (item.kind === 'project') actions.push({ label: 'Удалить', command: () => removeProject(item) })
+  return actions
+}
+
+async function writeRow(item: FolderRow | JobRow, write: () => Promise<unknown>) {
   const placeAtStart = currentPlace.value
   busy.value = true
   actionError.value = ''
   try {
-    if (remove) await deleteProject(project)
-    else await archiveProject(project, !place.value.archived)
+    await write()
     if (currentPlace.value === placeAtStart) {
       resetPagination()
       await refresh()
     }
   } catch (cause) {
-    if (currentPlace.value === placeAtStart) actionError.value = errorMessage(cause)
+    if (currentPlace.value === placeAtStart) {
+      const path = item.relative_path ?? breadcrumbs.value.map(crumb => crumb.label).concat(item.name).join('/')
+      const message = errorMessage(cause)
+      actionError.value = cause instanceof ApiError && cause.body.details?.relative_path ? message : `${path} · ${message}`
+    }
   } finally {
     busy.value = false
   }
@@ -134,7 +155,7 @@ async function changeProject(project: FolderRow, remove: boolean) {
 
 function removeProject(project: FolderRow) {
   if (confirm(`Удалить ${project.relative_path} со всеми расчётами, файлами и подпроектами?`)) {
-    void changeProject(project, true)
+    void writeRow(project, () => deleteProject(project))
   }
 }
 
@@ -214,12 +235,10 @@ onBeforeUnmount(() => {
               fallback="Не удалось скачать файл." @error="actionError = $event">{{ item.name }}</AttachmentDownload>
             <div class="muted">{{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }}</template></div>
           </div>
-          <div v-if="item.kind === 'project' && item.source === 'filesystem'" class="project-actions">
-            <TreeDownload kind="projects" :id="item.id" @error="actionError = $event">Скачать</TreeDownload>
-            <template v-if="!item.virtual">
-              <Button :label="place.archived ? 'Вернуть' : 'Архивировать'" text :disabled="busy" @click="changeProject(item, false)" />
-              <Button label="Удалить" severity="danger" text :disabled="busy" @click="removeProject(item)" />
-            </template>
+          <div v-if="item.kind !== 'file'" class="project-actions">
+            <TreeDownload v-if="item.source === 'filesystem'" :kind="item.kind === 'project' ? 'projects' : 'jobs'"
+              :id="item.id" @error="actionError = $event">Скачать</TreeDownload>
+            <ProjectRowMenu :name="item.name" :disabled="busy" :items="rowActions(item)" />
           </div>
         </li>
       </ul>
@@ -255,11 +274,7 @@ onBeforeUnmount(() => {
 .project-icon { flex: none; font-size: 1.2rem; width: 24px; text-align: center; }
 .project-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .project-item :deep(a) { display: block; padding-block: 4px; }
-.project-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.project-actions { display: flex; align-items: center; gap: 8px; }
 .project-pages { margin-top: 16px; }
 .project-read-error p { margin-top: 0; overflow-wrap: anywhere; }
-@media (max-width: 530px) {
-  .project-actions { max-width: 45%; }
-  .project-actions :deep(button) { padding-inline: 6px; }
-}
 </style>

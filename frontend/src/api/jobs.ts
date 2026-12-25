@@ -126,5 +126,6 @@ export const retryJob = (job: Job) => api<Job>(`/jobs/${job.id}/retry`, body('PO
 
 export const replaceDependencies = (id: string, revision: number, items: DependencyItem[]) => api<Job>(`/jobs/${id}/dependencies`, body('PUT', { revision, items }))
 
-export const archiveJob = (job: Job, archived: boolean) => api<Job>(`/jobs/${job.id}/archive`, body('POST', { revision: job.revision, archived }))
+export const archiveJob = (job: Pick<Job, 'id' | 'revision'>, archived: boolean) =>
+  api<Job>(`/jobs/${job.id}/archive`, body('POST', { revision: job.revision, archived }))
 export const deleteJob = (job: Job) => api<void>(`/jobs/${job.id}`, body('DELETE', { revision: job.revision, confirm: true }))
