@@ -111,3 +111,45 @@ def test_compatibility_rows_use_index_priority(migrated, api_client):
         assert [(row["name"], row["source"]) for row in jobs] == [("Legacy run", "legacy")]
         (migrated.server.file_root / "projects/Filesystem/.orca-project.json").write_text("broken")
         assert client.get(CONTENTS, params={"parent_id": current["id"]}).status_code == 409
+
+
+def test_folder_refresh_waiting_for_tree_lock_does_not_resurrect_deleted_path(migrated, api_client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from orca_server.files import tree
+
+    read_waiting = Event()
+    deletion_finished = Event()
+    lock_tree = tree.tree_lock
+
+    def pause_first_refresh(db):
+        if not read_waiting.is_set():
+            read_waiting.set()
+            assert deletion_finished.wait(5)
+        lock_tree(db)
+
+    with api_client(create_app(migrated)) as client:
+        auth = authenticated(client)
+        response = client.post("/api/v1/projects", headers=auth, json={"name": "Lab"})
+        response.raise_for_status()
+        project = response.json()
+        response = client.post("/api/v1/jobs", headers=auth, json={"project_id": project["id"], "title": "Draft"})
+        response.raise_for_status()
+        job = response.json()
+        job_url = f"/api/v1/jobs/{job['id']}"
+        monkeypatch.setattr(tree, "tree_lock", pause_first_refresh)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            read = pool.submit(client.get, CONTENTS, params={"parent_id": project["id"]})
+            try:
+                assert read_waiting.wait(5)
+                response = client.request("DELETE", job_url, headers=auth, json={
+                    "revision": job["revision"], "confirm": True,
+                })
+                assert response.status_code == 204, response.text
+            finally:
+                deletion_finished.set()
+            page = read.result(timeout=5)
+        assert page.json()["items"] == []
+        after = client.get(job_url)
+        assert after.status_code == 404, after.text

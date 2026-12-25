@@ -132,3 +132,17 @@ test('uses the jobs table when a card is opened directly', async () => {
   expect(wrapper.get('a.table-link').attributes('href')).toBe('/jobs')
   wrapper.unmount()
 })
+
+test('keeps execution and attempt files accessible while omitting whole-calculation actions', async () => {
+  const attempt = { ...currentAttempt, id: 'interrupted', state: 'interrupted', started_at: date, finalized_at: date }
+  const { wrapper } = await mountJob('?tab=files', {
+    state: 'interrupted', latest_attempt_id: attempt.id, attempts: [attempt], relative_path: 'Project/Run',
+  })
+  expect(wrapper.get('button[aria-label="Повторить расчёт"]').text()).toBe('Повторить расчёт')
+  expect(wrapper.text()).toContain('job.xyz')
+  expect(wrapper.find('a[href="/api/v1/jobs/job/download"]').exists()).toBe(false)
+  for (const label of ['Переименовать', 'Архивировать', 'Удалить расчёт']) {
+    expect(wrapper.find(`button[aria-label="${label}"]`).exists()).toBe(false)
+  }
+  wrapper.unmount()
+})

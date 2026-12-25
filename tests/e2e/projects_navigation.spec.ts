@@ -1,7 +1,15 @@
-import { readFile, unlink, writeFile } from 'node:fs/promises'
+import { readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { test, expect } from '../../frontend/tests/twoContexts'
+
+async function inventory(folder: string) {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+  return Object.fromEntries(await Promise.all(entries.map(async entry => {
+    const path = join(entry.parentPath, entry.name)
+    return [path, entry.isDirectory() ? null : await readFile(path)]
+  })))
+}
 
 test('opens mixed contents by URL, pages and searches, and returns from a job', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 })
@@ -25,21 +33,27 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   const response = await page.request.post('/api/v1/jobs', { headers, data: { project_id: folder.id, title: longName } })
   expect(response.status()).toBe(201)
   const job = await response.json()
-  await Promise.all(Array.from({ length: 26 }, (_, index) => project(`Subfolder ${String(index).padStart(2, '0')}`, folder.id)))
+  const subprojects = Array.from({ length: 26 }, (_, index) => `Subfolder ${String(index).padStart(2, '0')}`)
+  await Promise.all(subprojects.map(name => project(name, folder.id)))
   const filesRoot = process.env.ORCA_TEST_FILES_ROOT
   const filename = 'условия опыта.txt'
   const bytes = Buffer.from('Файл проекта\n')
-  if (filesRoot) await writeFile(join(filesRoot, 'projects', folder.relative_path, filename), bytes)
+  const diskFolder = filesRoot ? join(filesRoot, 'projects', folder.relative_path) : null
+  if (diskFolder) await writeFile(join(diskFolder, filename), bytes)
+  const before = diskFolder ? await inventory(diskFolder) : null
 
   await page.goto(href)
   await page.reload()
   const trail = page.getByRole('navigation', { name: 'Путь проекта' })
   await expect(trail.getByText('Runs', { exact: true })).toBeVisible()
   await expect(trail.getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/projects?folder=' + series.id)
+  const entries = page.locator('.project-item a')
+  await expect(entries).toHaveText(subprojects.slice(0, 25))
   await page.getByRole('button', { name: 'Далее' }).click()
-  await expect(page.getByRole('link', { name: 'Subfolder 25' })).toBeVisible()
+  await expect(entries).toHaveText([subprojects[25], longName, ...(diskFolder ? [filename] : [])])
   await page.getByRole('button', { name: 'Назад' }).click()
   await expect(page.getByRole('link', { name: 'Subfolder 00' })).toBeVisible()
+  if (diskFolder) expect(await inventory(diskFolder)).toEqual(before)
   const search = page.getByRole('textbox', { name: 'Поиск по имени' })
   await search.fill('Длинный')
   const run = page.getByRole('link', { name: longName, exact: true })
@@ -62,14 +76,14 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   await page.getByRole('button', { name: 'Повторить' }).click()
   await expect(run).toBeVisible()
 
-  if (filesRoot) {
+  if (diskFolder) {
     await search.fill(filename)
     const downloadEvent = page.waitForEvent('download')
     await page.getByRole('link', { name: filename, exact: true }).click()
     const download = await downloadEvent
     expect(download.suggestedFilename()).toBe(filename)
     expect(await readFile((await download.path())!)).toEqual(bytes)
-    await unlink(join(filesRoot, 'projects', folder.relative_path, filename))
+    await unlink(join(diskFolder, filename))
     await page.getByRole('link', { name: filename, exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('File not found')
     await expect(page).toHaveURL(new RegExp(`${folder.id}$`))

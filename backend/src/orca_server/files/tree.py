@@ -1,6 +1,7 @@
 """Rebuild the in-memory UUID index from a verified filesystem volume."""
 
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 import os
@@ -204,8 +205,10 @@ def scan_tree(root: Path, volume_id: UUID, *, known_paths: dict[UUID, str] | Non
     return TreeIndex(entries, diagnostics, unavailable)
 
 
-def refresh_tree(db, root: Path, volume_id: UUID, previous: TreeIndex | None = None) -> TreeIndex:
+def refresh_tree(db, root: Path, volume_id: UUID, current_index: Callable[[], TreeIndex] | None = None) -> TreeIndex:
     tree_lock(db)
+    # Read the shared snapshot after taking the lock, so a waiting reader sees completed moves.
+    previous = current_index() if current_index else None
     known = {entry.id: entry.path for entry in previous.entries.values()} if previous else {}
     if previous:
         known.update(previous.unavailable)

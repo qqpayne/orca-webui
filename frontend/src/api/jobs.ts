@@ -128,4 +128,5 @@ export const replaceDependencies = (id: string, revision: number, items: Depende
 
 export const archiveJob = (job: Pick<Job, 'id' | 'revision'>, archived: boolean) =>
   api<Job>(`/jobs/${job.id}/archive`, body('POST', { revision: job.revision, archived }))
-export const deleteJob = (job: Job) => api<void>(`/jobs/${job.id}`, body('DELETE', { revision: job.revision, confirm: true }))
+export const deleteJob = (job: Pick<Job, 'id' | 'revision'>) =>
+  api<void>(`/jobs/${job.id}`, body('DELETE', { revision: job.revision, confirm: true }))

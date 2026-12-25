@@ -1,18 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import Button from 'primevue/button'
 import DataTable, { type DataTableSortEvent } from 'primevue/datatable'
 import Column from 'primevue/column'
-import Dialog from 'primevue/dialog'
 import Select from 'primevue/select'
 import InputText from 'primevue/inputtext'
-import { allProjects, computers, createJob, jobs, statusLabel, type Computer, type Job, type Project } from '../api/jobs'
+import { allProjects, computers, jobs, statusLabel, type Computer, type Job, type Project } from '../api/jobs'
 import { errorMessage } from '../api/client'
 import { formatDateTime } from '../dateTime'
 
 const route = useRoute()
-const router = useRouter()
 const statusGroups = [
   { value: 'draft', label: 'Черновик', states: ['draft'] },
   { value: 'queued', label: 'В очереди', states: ['queued', 'waiting_dependency'] },
@@ -33,11 +31,7 @@ const rows = ref<Job[]>([])
 const projectRows = ref<Project[]>([])
 const project = ref<string | null>(typeof route.query.project === 'string' ? route.query.project : null)
 const search = ref('')
-const creating = ref(false)
-const title = ref('')
-const selectedProject = ref<string | null>(project.value)
 const error = ref('')
-const busy = ref(false)
 const view = ref(typeof route.query.view === 'string' ? route.query.view : 'all')
 const statusGroup = ref(groupFromQuery(route.query.state))
 const computer = ref<string | null>(typeof route.query.computer === 'string' ? route.query.computer : null)
@@ -78,16 +72,6 @@ function sortByCreation(event: DataTableSortEvent) {
   resetPage()
 }
 async function poll() { await refresh(); if (!stopped) timer = setTimeout(poll, 5000) }
-async function save() {
-  if (!selectedProject.value) return
-  busy.value = true
-  try {
-    const job = await createJob(selectedProject.value, title.value)
-    creating.value = false
-    await router.push(`/jobs/${job.id}?tab=input`)
-  } catch (cause) { error.value = errorMessage(cause) }
-  finally { busy.value = false }
-}
 watch(() => route.query, query => {
   project.value = typeof query.project === 'string' ? query.project : null
   view.value = typeof query.view === 'string' ? query.view : 'all'
@@ -96,9 +80,9 @@ watch(() => route.query, query => {
   resetPage()
 })
 onMounted(async () => {
+  void poll()
   try { [projectRows.value, nodes.value] = await Promise.all([allProjects(), computers(undefined, { includeArchived: true })]) }
   catch (cause) { error.value = errorMessage(cause) }
-  await poll()
 })
 onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer) })
 </script>
@@ -107,7 +91,6 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
   <header class="page-header page-heading">
     <h1>Расчёты</h1>
     <RouterLink class="table-link" to="/jobs/queue">Управление очередями</RouterLink>
-    <Button label="Создать расчёт" :disabled="!projectRows.length" @click="creating = true" />
   </header>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
   <div class="panel">
@@ -139,13 +122,4 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
     </DataTable>
     <div class="page-heading" style="margin-top: 14px"><Button label="Назад" severity="secondary" :disabled="!previous.length" @click="prevPage" /><span class="muted">Страница {{ previous.length + 1 }}</span><Button label="Далее" severity="secondary" :disabled="!nextCursor" @click="nextPage" /></div>
   </div>
-  <Dialog v-model:visible="creating" header="Новый расчёт" modal :style="{ width: 'min(92vw, 440px)' }">
-    <form class="field-form" @submit.prevent="save">
-      <label for="job-project">Проект</label>
-      <Select input-id="job-project" v-model="selectedProject" :options="projectRows" option-label="name" option-value="id" placeholder="Выберите проект" />
-      <label for="job-title">Название расчёта</label>
-      <InputText id="job-title" v-model="title" required />
-      <Button type="submit" label="Сохранить" :loading="busy" :disabled="!selectedProject" />
-    </form>
-  </Dialog>
 </template>

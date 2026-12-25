@@ -68,7 +68,7 @@ class ProjectFileResponse(StreamingResponse):
 
 def project_tree(request: Request, db) -> TreeIndex:
     state = request.app.state
-    state.file_tree = refresh_tree(db, state.settings.server.file_root, state.volume_id, state.file_tree)
+    state.file_tree = refresh_tree(db, state.settings.server.file_root, state.volume_id, lambda: state.file_tree)
     return state.file_tree
 
 
