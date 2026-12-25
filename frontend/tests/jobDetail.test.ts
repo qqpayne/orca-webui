@@ -44,7 +44,11 @@ async function mountJob(query: string, overrides: Partial<Job> = {}) {
   vi.stubGlobal('fetch', fetchMock)
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/jobs', component: JobDetail }, { path: '/jobs/:id', component: JobDetail }],
+    routes: [
+      { path: '/jobs', name: 'jobs', component: JobDetail },
+      { path: '/jobs/:id', name: 'job-detail', component: JobDetail },
+      { path: '/projects', name: 'projects', component: { template: '<div />' } },
+    ],
   })
   await router.push('/jobs/job' + query)
   const wrapper = mount(JobDetail, { global: { plugins: [router, PrimeVue], stubs: { ProgressView: true } } })
@@ -104,4 +108,27 @@ test('a finalized attempt with a launch failure keeps its diagnostics accessible
   expect(wrapper.get('.tabs .selected').text()).toBe('Output')
   expect(wrapper.findAll('nav [aria-disabled="true"]')).toHaveLength(0)
   expect(wrapper.text()).not.toContain('Зависимости')
+})
+
+test('returns to the project area and folder after switching tabs and attempts', async () => {
+  const folder = '22222222-2222-4222-8222-222222222222'
+  const failed = { ...currentAttempt, id: 'failed', state: 'failed', finalized_at: date }
+  const { wrapper, router } = await mountJob('?from=projects&archived=true&folder=' + folder, {
+    state: 'failed', latest_attempt_id: failed.id, attempts: [failed],
+  })
+  await wrapper.get('a[href*="tab=files"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toMatchObject({ from: 'projects', archived: 'true', folder, tab: 'files' })
+  wrapper.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', failed.id)
+  await flushPromises()
+  expect(router.currentRoute.value.query).toMatchObject({ folder, attempt: failed.id })
+  const back = wrapper.get('a[href^="/projects"]')
+  expect(back.attributes('href')).toBe('/projects?folder=' + folder + '&archived=true')
+  wrapper.unmount()
+})
+
+test('uses the jobs table when a card is opened directly', async () => {
+  const { wrapper } = await mountJob('?folder=https://example.com')
+  expect(wrapper.get('a.table-link').attributes('href')).toBe('/jobs')
+  wrapper.unmount()
 })

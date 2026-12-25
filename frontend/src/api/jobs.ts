@@ -15,6 +15,23 @@ export interface Project {
   archived?: boolean
   virtual?: boolean
 }
+interface ContentsEntity {
+  id: string
+  name: string
+  relative_path?: string
+  revision: number
+  source: 'filesystem' | 'legacy'
+}
+export interface FolderRow extends ContentsEntity { kind: 'project'; virtual: boolean }
+export interface JobRow extends ContentsEntity { kind: 'job'; state: string }
+export interface FileRow { kind: 'file'; name: string; relative_path: string }
+export type ContentsRow = FolderRow | JobRow | FileRow
+export interface FolderContents extends Page<ContentsRow> {
+  archived: boolean
+  folder: FolderRow | null
+  ancestors: FolderRow[]
+  has_children: boolean
+}
 export { computers, type Computer } from './computers'
 export interface DependencyItem { source_job_id: string; source_path: string; target_path: string }
 export interface Dependency extends Omit<DependencyItem, 'source_job_id'> { id: string; source_job_id: string | null; source_job_uuid: string; source_job_label: string; canonical_target_path: string }
@@ -57,6 +74,14 @@ export function body(method: string, data: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
 }
 export const projects = (parameters = new URLSearchParams(), signal?: AbortSignal) => api<Page<Project>>('/projects?' + parameters, { signal })
+export const projectContents = (parameters: URLSearchParams, signal: AbortSignal) =>
+  api<FolderContents>('/projects/contents?' + parameters, { signal })
+export const projectFileUrl = (name: string, folder?: string, archived = false) => {
+  const parameters = new URLSearchParams({ name })
+  if (folder) parameters.set('parent_id', folder)
+  if (archived) parameters.set('archived', 'true')
+  return '/api/v1/projects/file?' + parameters
+}
 export async function allProjects(): Promise<Project[]> {
   const rows: Project[] = []
   const pending: (string | null)[] = [null]
@@ -91,9 +116,9 @@ export const moveInputFile = (id: string, relative_path: string, new_relative_pa
   api<{ relative_path: string; revision: number }>(`/jobs/${id}/input/files`, body('PATCH', { relative_path, new_relative_path, revision }))
 export const deleteInputFile = (id: string, path: string, revision: number) =>
   api<{ revision: number }>(`/jobs/${id}/input/files?relative_path=${encodeURIComponent(path)}`, body('DELETE', { revision }))
-export const archiveProject = (project: Project, archived: boolean) =>
+export const archiveProject = (project: Pick<Project, 'id' | 'revision'>, archived: boolean) =>
   api<Project>(`/projects/${project.id}/archive`, body('POST', { revision: project.revision, archived }))
-export const deleteProject = (project: Project) =>
+export const deleteProject = (project: Pick<Project, 'id' | 'revision'>) =>
   api<void>(`/projects/${project.id}`, body('DELETE', { revision: project.revision, confirm: true }))
 export const treeDownloadUrl = (kind: 'jobs' | 'projects', id: string) => `/api/v1/${kind}/${id}/download`
 

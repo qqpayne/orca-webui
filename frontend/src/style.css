@@ -58,10 +58,6 @@ h1 { font-size: 1.65rem; letter-spacing: -.035em; margin: 0; }
 .panel h3 { font-size: 1rem; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .muted { color: #647981; font-size: .875rem; }
-.project-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
-.project-card { transition: border-color .15s; }
-.project-card:hover { border-color: #176e68; }
-.project-card p { color: #40565d; line-height: 1.5; overflow-wrap: anywhere; }
 .field-form { display: grid; gap: 10px; }
 .field-form label { font-size: .875rem; font-weight: 600; }
 .field-form button { margin-top: 6px; }

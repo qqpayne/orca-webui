@@ -16,8 +16,11 @@ import AttemptFiles from '../components/AttemptFiles.vue'
 import TreeDownload from '../components/TreeDownload.vue'
 import { useAttemptPolling } from '../composables/useAttemptPolling'
 import { formatDateTime, formatTime } from '../dateTime'
+import { projectPlace, projectRoute } from '../router'
 
 const route = useRoute(), router = useRouter()
+const fromProjects = computed(() => route.query.from === 'projects')
+const backRoute = computed(() => fromProjects.value ? projectRoute(projectPlace(route.query)) : '/jobs')
 const job = ref<Job | null>(null), error = ref('')
 const node = ref<Computer | null>(null)
 const terminal = computed(() => job.value !== null && ['succeeded', 'failed', 'interrupted', 'cancelled'].includes(job.value.state))
@@ -106,7 +109,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
 <template>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
   <template v-if="job">
-    <RouterLink class="table-link" to="/jobs">← Расчёты</RouterLink>
+    <RouterLink class="table-link" :to="backRoute">{{ fromProjects ? '← Проекты' : '← Расчёты' }}</RouterLink>
     <header class="page-header page-heading detail-heading">
       <div><p class="muted">{{ job.relative_path || job.project_name }}</p><h1>{{ job.title }}</h1></div>
       <div class="button-group"><span class="status" :data-state="job.state">{{ statusLabel(job.state) }}</span>
