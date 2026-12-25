@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
 
+import pytest
+
 from orca_server.files.manifests import canonical_digest, result_descriptor
 from orca_server.files.storage import Storage
 from orca_server.main import create_app
@@ -14,12 +16,14 @@ from test_queue_contract import queued
 from test_dependencies_contract import draft_input
 
 
+pytestmark = pytest.mark.legacy_storage
+
 def test_deleted_job_receipt_retained_until_ack_and_gc(migrated, api_client):
     app = create_app(migrated)
     with api_client(app) as client:
         headers = authenticated(client)
         one = client.get('/api/v1/computers').json()[0]
-        job = queued(client, headers, one['id'])
+        job = queued(client, headers, one['id'], legacy=True)
         installation = str(uuid4())
         auth = {'Authorization': 'Bearer token-one', 'X-Agent-Installation': installation}
         body = {'installation_id': installation, 'agent_version': '0.1.0', 'configured_cores': 1,
@@ -43,7 +47,7 @@ def test_deleted_job_receipt_retained_until_ack_and_gc(migrated, api_client):
             post('/logs/' + entry['kind'] + '/seal', {'size_bytes': 0, 'sha256': entry['sha256']})
         final = {'manifest_id': manifest['manifest_id'], 'manifest_digest': digest, 'terminal_event_seq': 1}
         receipt = post('/finalize', final)
-        other = draft_input(client, headers, b'! SP\n')
+        other = draft_input(client, headers, b'! SP\n', legacy=True)
         other_url = f"/api/v1/jobs/{other['id']}"
         client.put(other_url + '/dependencies', headers=headers, json={'revision': other['revision'], 'items': [
             {'source_job_id': job['id'], 'source_path': 'result.xyz', 'target_path': 'alias.xyz'}]}).raise_for_status()

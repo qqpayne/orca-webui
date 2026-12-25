@@ -9,8 +9,8 @@ from test_draft_contract import authenticated, begin, chunk, create_draft
 from test_queue_contract import queued
 
 
-def draft_input(client, headers, content, path='stage/main.inp'):
-    job = create_draft(client, headers)
+def draft_input(client, headers, content, path='stage/main.inp', *, legacy=False):
+    job = create_draft(client, headers, legacy=legacy)
     transfer = begin(client, headers, job, path, content)
     chunk(client, headers, transfer, content, 0).raise_for_status()
     complete = client.post(transfer + '/complete', headers=headers, json={'revision': job['revision']}).json()
@@ -80,9 +80,14 @@ def test_dependency_target_alias_cycle_and_ready_after_source_receipt(migrated, 
         assert receipt['outcome'] == 'succeeded'
         assert client.get(base).json()['state'] == 'queued'
         from uuid import UUID
-        from orca_server.jobs.dependencies import unfinished_dependents
-        with app.state.sessions.begin() as db:
-            assert UUID(target['id']) in unfinished_dependents(db, UUID(source['id']))
+        from orca_server.files.volume import open_volume
+        from orca_server.files.tree import scan_tree
+        from orca_server.jobs.dependencies import tree_dependents
+
+        root = migrated.server.file_root
+        index = scan_tree(root, open_volume(root).id)
+        assert UUID(target['id']) in {item.id for item in tree_dependents(index, {UUID(source['id'])})}
+        assert (root / index.get(UUID(target['id'])).path / "geometry.xyz").exists() is False
         missing = draft_input(client, headers, b'! SP\n* xyzfile 0 1 alias.xyz\n')
         missing_base = f"/api/v1/jobs/{missing['id']}"
         linked = client.put(missing_base + '/dependencies', headers=headers, json={'revision': missing['revision'], 'items': [

@@ -6,6 +6,7 @@ from sqlalchemy import inspect, select
 
 from orca_server.config import ConfigError, load_settings
 from orca_server.db import alembic_config, create_db_engine
+from orca_server.files.volume import format_volume
 from orca_server.main import create_app
 from orca_server.models.identity import User, Computer
 
@@ -42,9 +43,14 @@ def test_file_and_db_readiness(migrated, api_client, monkeypatch):
     app = create_app(migrated)
     with api_client(app) as client:
         root = migrated.server.file_root
-        root.rmdir()
+        disconnected = root.rename(root.with_name("disconnected-files"))
         assert client.get("/api/v1/health/ready").status_code == 503
         root.mkdir()
+        assert client.get("/api/v1/health/ready").status_code == 503
+        format_volume(root)
+        assert client.get("/api/v1/health/ready").status_code == 503
+        root.rename(root.with_name("replacement-files"))
+        disconnected.rename(root)
         assert client.get("/api/v1/health/ready").status_code == 200
 
         def unavailable():
@@ -55,6 +61,19 @@ def test_file_and_db_readiness(migrated, api_client, monkeypatch):
         assert response.status_code == 503
         assert "private" not in response.text
         assert client.get("/api/v1/health/live").status_code == 200
+
+
+def test_restart_refuses_different_volume(migrated, api_client):
+    with api_client(create_app(migrated)) as client:
+        assert client.get("/api/v1/health/ready").status_code == 200
+    root = migrated.server.file_root
+    root.rename(root.with_name("original-files"))
+    root.mkdir()
+    format_volume(root)
+    with api_client(create_app(migrated)) as client:
+        assert client.get("/api/v1/health/live").status_code == 200
+        assert client.get("/api/v1/health/ready").status_code == 503
+        assert client.get("/api/v1/jobs").status_code == 503
 
 
 def test_invalid_config_is_masked(tmp_path):

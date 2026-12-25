@@ -8,7 +8,7 @@ import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
 import { api, errorMessage } from '../api/client'
-import { body, bytesLabel, computers, getInput, inputFileUrl, patchDraft, submitJob, type Computer, type FileEntry, type InputInfo, type Job, type Transfer } from '../api/jobs'
+import { body, bytesLabel, computers, deleteInputFile, getInput, inputFileUrl, inputPathUrl, moveInputFile, patchDraft, submitJob, type Computer, type FileEntry, type InputInfo, type Job, type Transfer } from '../api/jobs'
 import { abandonTransfer, transferFile } from '../composables/useFileTransfer'
 import DependencyEditor from './DependencyEditor.vue'
 
@@ -61,10 +61,13 @@ async function work(fn: () => Promise<void>) {
   try { await fn() }
   catch (cause) { error.value = cause instanceof Error ? cause.message : errorMessage(cause) }
   finally {
-    busy.value = false; progress.value = ''
     try { await refresh() } catch (cause) { error.value ||= errorMessage(cause) }
+    busy.value = false; progress.value = ''
     emit('changed')
   }
+}
+function fileUrl(entry: FileEntry) {
+  return props.job.relative_path ? inputPathUrl(props.job.id, entry.relative_path) : inputFileUrl(props.job.id, entry.id)
 }
 async function open(entry: FileEntry) {
   if (dirty.value && !window.confirm('Несохранённые изменения будут потеряны. Продолжить?')) return
@@ -72,7 +75,7 @@ async function open(entry: FileEntry) {
   editor?.destroy(); editor = null
   if (!entry.relative_path.toLowerCase().endsWith('.inp')) return
   try {
-    const response = await fetch(inputFileUrl(props.job.id, entry.id), { credentials: 'same-origin' })
+    const response = await fetch(fileUrl(entry), { credentials: 'same-origin' })
     if (!response.ok) throw new Error('Не удалось открыть файл')
     if (entry.size_bytes > 4 * 1024 * 1024) throw new Error('Файл превышает допустимый размер текстового редактора')
     const text = await response.text()
@@ -121,8 +124,21 @@ async function setComputer() {
 async function remove(entry: FileEntry) {
   if (!info.value || !confirm(`Удалить ${entry.relative_path} из черновика?`)) return
   await work(async () => {
-    await api(`/jobs/${props.job.id}/input/files/${entry.id}`, body('DELETE', { revision: info.value!.revision }))
+    if (props.job.relative_path) await deleteInputFile(props.job.id, entry.relative_path, info.value!.revision)
+    else await api(`/jobs/${props.job.id}/input/files/${entry.id}`, body('DELETE', { revision: info.value!.revision }))
     if (selected.value?.id === entry.id) { editor?.destroy(); editor = null; selected.value = null; dirty.value = false }
+  })
+}
+async function moveSelected() {
+  const entry = selected.value
+  if (!entry || !info.value || dirty.value) return
+  const path = window.prompt('Новый относительный путь входного файла', entry.relative_path)?.trim()
+  if (!path || path === entry.relative_path) return
+  await work(async () => {
+    await moveInputFile(props.job.id, entry.relative_path, path, info.value!.revision)
+    await refresh()
+    const moved = info.value?.uploaded_entries.find(item => item.relative_path === path)
+    if (moved) await open(moved)
   })
 }
 async function submit() {
@@ -182,7 +198,7 @@ onBeforeUnmount(() => editor?.destroy())
     <div v-if="info.prepared_entries?.some(entry => entry.provenance)" class="panel">
       <h2>Файлы зависимостей</h2>
       <div v-for="entry in info.prepared_entries.filter(entry => entry.provenance)" :key="entry.id" class="file-row">
-        <strong>{{ entry.relative_path }}</strong><span class="muted">{{ entry.provenance!.source_path }} · {{ entry.provenance!.source_attempt_uuid }}</span><a class="table-link" :href="inputFileUrl(job.id, entry.id)" download>Скачать</a>
+        <strong>{{ entry.relative_path }}</strong><span class="muted">{{ entry.provenance!.source_path }} · {{ entry.provenance!.source_attempt_uuid }}</span><a class="table-link" :href="fileUrl(entry)" download>Скачать</a>
       </div>
     </div>
     <div class="editor-layout">
@@ -194,9 +210,10 @@ onBeforeUnmount(() => editor?.destroy())
         <template v-if="selected">
           <div class="editor-toolbar">
             <strong>{{ selected.relative_path }}</strong>
-            <a class="table-link" :href="inputFileUrl(job.id, selected.id)" download>Скачать</a>
-            <Button v-if="draft && selected.relative_path.endsWith('.inp')" label="Основной .inp" size="small" severity="secondary" :disabled="busy" @click="mainInput" />
+            <a class="table-link" :href="fileUrl(selected)" download>Скачать</a>
+            <Button v-if="draft && selected.relative_path.toLowerCase().endsWith('.inp')" label="Основной .inp" size="small" severity="secondary" :disabled="busy" @click="mainInput" />
             <Button v-if="draft && dirty" label="Сохранить изменения" size="small" :disabled="busy" @click="save" />
+            <Button v-if="draft && job.relative_path" label="Изменить путь" size="small" text :disabled="busy || dirty" @click="moveSelected" />
             <Button v-if="draft" label="Удалить" size="small" severity="danger" text :disabled="busy" @click="remove(selected)" />
           </div>
           <div v-if="selected.relative_path.toLowerCase().endsWith('.inp')" ref="editorParent" class="editor-host" />

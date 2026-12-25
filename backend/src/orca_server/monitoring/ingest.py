@@ -6,6 +6,7 @@ from threading import Lock
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from orca_server.db import has_legacy_storage
 from orca_server.models.attempts import Attempt
 from orca_server.models.monitoring import MetricSample
 from orca_server.models.storage import LogStream
@@ -72,6 +73,8 @@ def recover_progress(sessions, storage):
     from orca_server.files.logs import log_object_id
 
     with sessions.begin() as db:
+        if not has_legacy_storage(db):
+            return
         attempt_ids = list(db.scalars(select(LogStream.attempt_id).where(
             LogStream.channel == 'stdout', LogStream.parser_offset < LogStream.committed_offset)))
     for attempt_id in attempt_ids:
@@ -90,3 +93,39 @@ def final_metrics(db, attempt: Attempt):
                       MetricSample.kind.in_(["final_energy", "neb_barrier", "scan_completed", "opt_rms_gradient", "opt_max_gradient"])).group_by(MetricSample.kind)
     rows = db.scalars(select(MetricSample).where(MetricSample.id.in_(latest_ids)).order_by(MetricSample.kind))
     return [{"kind": row.kind, "value": row.value, "unit": row.unit, "stage": row.stage} for row in rows]
+
+
+def filesystem_samples(root, attempt_path, committed, final, timestamp, parser):
+    """Derive stable cursors from byte offsets in the committed stdout prefix."""
+    from orca_server.files.logs import confirmed_attempt_log
+
+    if not committed:
+        return
+    with confirmed_attempt_log(root, attempt_path, "stdout", committed) as (stream, end):
+        while stream.tell() < end:
+            offset = stream.tell()
+            line = stream.readline(min(MAX_LINE, end - offset))
+            if not line:
+                break
+            if len(line) == MAX_LINE and not line.endswith(b"\n"):
+                while stream.tell() < end and line and not line.endswith(b"\n"):
+                    line = stream.readline(min(MAX_LINE, end - stream.tell()))
+                continue
+            if not line.endswith(b"\n") and not final:
+                break
+            for ordinal, sample in enumerate(parser.feed(line.decode("utf-8", errors="replace")), 1):
+                yield {"cursor": (offset << 16) + ordinal,
+                       **{field: getattr(sample, field) for field in ("kind", "stage", "iteration", "point", "value", "unit")},
+                       "observed_at": timestamp}
+
+
+def filesystem_progress(root, attempt_path, committed, final, timestamp, after_cursor, limit):
+    from itertools import islice
+
+    parser = OrcaParser()
+    samples = list(islice((sample for sample in filesystem_samples(root, attempt_path, committed, final, timestamp, parser)
+                           if sample["cursor"] > after_cursor), limit))
+    return {"samples": samples, "next_cursor": samples[-1]["cursor"] if samples else after_cursor,
+            "current_stage": parser.stage if parser.stage != "unknown" else None,
+            "iteration": parser.iteration, "completed_points": parser.completed_points or None,
+            "total_points": parser.total_points}

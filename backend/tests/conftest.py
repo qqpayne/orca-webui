@@ -27,8 +27,11 @@ def database_url():
 
 @pytest.fixture
 def file_root(tmp_path):
+    from orca_server.files.volume import format_volume
+
     root = tmp_path / "files"
     root.mkdir()
+    format_volume(root)
     return root
 
 
@@ -68,8 +71,24 @@ def settings(database_url, file_root):
 
 
 @pytest.fixture
-def migrated(settings):
-    from orca_server.db import migrate
+def migrated(settings, request):
+    from alembic import command
+    from orca_server.db import alembic_config, create_db_engine, migrate, session_factory
 
+    if request.node.get_closest_marker("legacy_storage"):
+        from orca_server.auth.identity import sync_identities
+        from orca_server.models.identity import User
+        from orca_server.models.jobs import Project
+        from sqlalchemy import select
+
+        command.upgrade(alembic_config(settings), "0006_result_cursors")
+        engine = create_db_engine(settings)
+        try:
+            with session_factory(engine).begin() as db:
+                sync_identities(db, settings)
+                user = db.scalar(select(User).where(User.username == "alice"))
+                db.add(Project(name="Legacy upgrade fixture", created_by=user.id))
+        finally:
+            engine.dispose()
     migrate(settings)
     return settings

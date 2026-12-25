@@ -21,3 +21,4 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["legacy_storage: exercise compatibility with a database containing pre-filesystem calculations"]

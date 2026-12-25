@@ -11,7 +11,7 @@ defineProps<{ job: Job; attempt: AttemptDetail | null }>()
     <h2>Состояние расчёта</h2>
     <dl class="details-grid">
       <div><dt>Статус</dt><dd>{{ statusLabel(job.state) }}</dd></div>
-      <div><dt>Автор</dt><dd>{{ job.author.username }}</dd></div>
+      <div><dt>Автор</dt><dd>{{ job.author?.username ?? '—' }}</dd></div>
       <div><dt>Создан</dt><dd>{{ formatDateTime(job.created_at) }}</dd></div>
       <template v-if="attempt">
         <div><dt>Попытка</dt><dd>№ {{ attempt.number }} · {{ statusLabel(attempt.state) }}</dd></div>

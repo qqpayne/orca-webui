@@ -6,17 +6,19 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from conftest import systemd_targets
+
 from test_systemd_stop import submit, wait_for
 
 
 def systemctl(container, *args):
-    subprocess.run(['docker', 'exec', container, 'systemctl', *args], check=True, capture_output=True)
+    subprocess.run([*container, 'systemctl', *args], check=True, capture_output=True)
 
 
 @pytest.mark.skipif(os.environ.get('ORCA_TEST_RECOVERY') != '1', reason='Requires two disposable systemd agent containers')
 def test_agent_disconnect_external_interruption_and_retry():
     origin = os.environ['ORCA_TEST_ORIGIN']
-    containers = os.environ['ORCA_TEST_SYSTEMD_CONTAINERS'].split()
+    containers = systemd_targets()
     assert len(containers) == 2
     with httpx.Client(base_url=origin + '/api/v1', verify=ssl.create_default_context(cafile=os.environ['ORCA_TEST_CA_FILE']),
                       headers={'Origin': origin}, timeout=15, trust_env=False) as client:

@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 
 def compose(*args, **kwargs):
@@ -41,6 +42,29 @@ def prepare_database():
         fi
         psql -X -w -h db -c 'SELECT 1' >/dev/null
     ''')
+
+
+def prepare_files(model, config_path):
+    with config_path.open("rb") as config:
+        target = tomllib.load(config).get("server", {}).get("file_root")
+    if not target:
+        raise ValueError(f"Set server.file_root in {config_path}")
+    files = next((entry for entry in model["services"]["app"]["volumes"]
+                  if entry["target"] == target and entry["type"] == "bind"), None)
+    if files is None:
+        raise ValueError(f"server.file_root {target} must match the Compose bind mount destination")
+    source = Path(files["source"])
+    if not (source / ".orca-store.json").exists():
+        legacy = subprocess.run(
+            ["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={model['name']}",
+             "--filter", "label=com.docker.compose.volume=files"],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        if legacy:
+            raise ValueError(f"Existing storage volume {legacy} requires a verified migration before switching to {source}")
+    source.mkdir(mode=0o750, parents=True, exist_ok=True)
+    compose("run", "--rm", "--no-deps", "--build", "-T", "--entrypoint", "python", "app",
+            "-m", "orca_server.files.volume", "init")
 
 
 def configure():
@@ -95,6 +119,7 @@ def configure():
             f"username = {json.dumps(username, ensure_ascii=False)}\npassword_hash = {json.dumps(password_hash)}\n"
             "can_enroll_agents = true\n"
         ))
+    prepare_files(model, config_path)
     prepare_database()
     compose("up", "-d", "--build", "--wait")
     print(f"WebUI: https://{host}")

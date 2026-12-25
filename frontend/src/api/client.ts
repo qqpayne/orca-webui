@@ -65,7 +65,11 @@ export async function signOut(): Promise<void> {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 409) return 'Данные изменились. Обновите страницу и повторите действие.'
+    if (error.status === 409) {
+      const details = error.body.details
+      const context = [details?.relative_path, details?.job_id].filter(value => typeof value === 'string').join(' · ')
+      return context ? `${error.message} (${context})` : error.message
+    }
     if (error.status === 401) return 'Не удалось подтвердить учётные данные.'
     return error.message
   }

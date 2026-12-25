@@ -9,8 +9,8 @@ from orca_server.models.jobs import UserAction
 from test_draft_contract import authenticated, begin, chunk, create_draft
 
 
-def queued(client, headers, computer_id):
-    job = create_draft(client, headers)
+def queued(client, headers, computer_id, *, legacy=False):
+    job = create_draft(client, headers, legacy=legacy)
     data = b'! SP\n* xyz 0 1\nH 0 0 0\n*\n'
     transfer = begin(client, headers, job, 'main.inp', data)
     assert chunk(client, headers, transfer, data, 0).status_code == 200
@@ -96,6 +96,10 @@ def test_queue_order_move_pause_cancel_and_concurrent_poll(migrated, api_client)
                                      json={'revision': client.get(f"/api/v1/jobs/{third['id']}").json()['revision']})
         assert cancel_waiting.json()['state'] == 'cancelled'
         assert [row['queue_position'] for row in client.get(other).json()['waiting']] == [1]
-        with app.state.sessions.begin() as db:
-            actions = list(db.scalars(select(UserAction.action)))
-            assert actions.count('stop_requested') == 1 and 'move' in actions and 'cancel' in actions
+        from orca_server.files.metadata import JobRecord
+        from orca_server.files.tree import scan_tree
+
+        index = scan_tree(migrated.server.file_root, app.state.volume_id)
+        actions = [item.action for entry in index.entries.values() if isinstance(entry.record, JobRecord)
+                   for item in entry.record.history]
+        assert actions.count('stop_requested') == 1 and 'move' in actions and 'cancel' in actions

@@ -46,7 +46,11 @@ services:
     networks: [default, database]
     volumes:
       - *orca-config
-      - files:/var/lib/orca-server/files
+      - type: bind
+        source: ${ORCA_FILES_DIR:-./local-data/files}
+        target: /var/lib/orca-server/files
+        bind:
+          create_host_path: false
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -78,6 +82,5 @@ networks:
 
 volumes:
   db:
-  files:
   caddy-data:
   caddy-config:

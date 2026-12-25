@@ -24,16 +24,21 @@ def test_poll_requires_valid_agent_registration(migrated, api_client):
 
 
 @pytest.mark.parametrize("fixture,outcome", [("converged.out", "succeeded"), ("unconverged.out", "failed")])
-def test_full_attempt_and_inventory_replay(migrated, api_client, fixture, outcome):
+@pytest.mark.parametrize("filesystem", [pytest.param(False, marks=pytest.mark.legacy_storage), True])
+def test_full_attempt_and_inventory_replay(migrated, api_client, monkeypatch, fixture, outcome, filesystem):
     from hashlib import sha256
     from pathlib import Path
 
     from orca_server.files.manifests import canonical_digest, result_descriptor
     from test_draft_contract import authenticated, begin, chunk, create_draft
 
+    if filesystem:
+        folder = migrated.server.file_root / "projects/Study/Calculation"
+        folder.mkdir(parents=True)
+        (folder / "main.inp").touch()
     with api_client(create_app(migrated)) as client:
         browser = authenticated(client)
-        job = create_draft(client, browser)
+        job = client.get("/api/v1/jobs").json()["items"][0] if filesystem else create_draft(client, browser, legacy=True)
         input_data = b"! SP\n* xyz 0 1\nH 0 0 0\n*\n"
         transfer = begin(client, browser, job, "main.inp", input_data)
         assert chunk(client, browser, transfer, input_data, 0).status_code == 200
@@ -110,12 +115,28 @@ def test_full_attempt_and_inventory_replay(migrated, api_client, fixture, outcom
                 assert client.post(url + "/seal", headers=auth, json={"size_bytes": len(data), "sha256": entry["sha256"]}).status_code == 200
             else:
                 url = attempt + "/transfers/" + transfers[entry["client_transfer_id"]]
+                status = client.get(url, headers=auth)
+                assert status.status_code == 200 and status.json()["committed_offset"] == 0
                 assert chunk(client, auth, url, data, 0).status_code == 200
                 assert client.post(url + "/complete", headers=auth).status_code == 200
         assert send(4, "agent_problem", {"code": "inventory_incomplete", "message": "Injected read failure"}).status_code == 200
         assert send(3, "inventory_complete", {"manifest_digest": digest}, observed).status_code == 200
         assert client.post(attempt + "/finalize", headers=auth, json=final).status_code == 409
         assert send(5, "inventory_complete", {"manifest_digest": digest}).status_code == 200
+        if filesystem:
+            from orca_server.files.metadata import AttemptRecord, read_record
+            from orca_server.jobs import tree_agent
+
+            def unavailable(*_args):
+                raise OSError("Database acknowledgment interrupted after writing the attempt")
+
+            with monkeypatch.context() as interrupted:
+                interrupted.setattr(tree_agent, "acknowledge_result", unavailable)
+                assert client.post(attempt + "/finalize", headers=auth, json=final).status_code == 503
+            stored = read_record(migrated.server.file_root, "projects/Study/Calculation/attempts/001/.orca-attempt.json",
+                                 AttemptRecord)
+            assert stored.receipt["outcome"] == outcome
+            assert [event.seq for event in stored.events] == [1, 2, 3, 4, 5]
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as pool:
             receipts = list(pool.map(lambda _: client.post(attempt + "/finalize", headers=auth, json=final), range(2)))
@@ -127,6 +148,9 @@ def test_full_attempt_and_inventory_replay(migrated, api_client, fixture, outcom
         assert client.get(attempt + "/receipt", headers=auth).json() == result
         assert client.post(attempt + "/finalize", headers=auth, json=final).json() == result
         assert client.get(base).json()["state"] == outcome
+        if filesystem:
+            assert (folder / "attempts/001/executed/main.inp").read_bytes() == executed
+            assert (folder / "attempts/001/logs/stdout.log").read_bytes() == stdout
         files = client.get(f"/api/v1/attempts/{attempt_id}/files").json()
         executed_entry = files["executed_input_entry"]
         assert client.get(f"/api/v1/attempts/{attempt_id}/files/{executed_entry['id']}").content == executed

@@ -73,29 +73,21 @@ docker compose stop app
 epoch=$(date +%s)
 docker compose run --rm --no-deps -T --entrypoint python app -m orca_server.files.verify
 printf '%s\n' "$epoch" > "$staging/snapshot_at"
+python3 -c 'from uuid import uuid4; print(uuid4())' > "$staging/capture_id"
 docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$staging/db.dump"
 docker compose exec -T db pg_restore --list < "$staging/db.dump" > /dev/null
-docker compose run --rm --no-deps -T --entrypoint tar app -C /var/lib/orca-server/files -cf - . > "$staging/files.tar"
+python3 deploy/backup/inventory.py copy "$staging"
 docker compose run --rm --no-deps -T --entrypoint tar proxy -C /data -cf - . > "$staging/tls.tar"
-tar -tf "$staging/files.tar" >/dev/null
 tar -tf "$staging/tls.tar" >/dev/null
 docker compose start --wait app
 app_stopped=0
 printf '%s\n' "$(date +%s)" > "$staging/completed_at"
-(cd "$staging" && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
+python3 deploy/backup/inventory.py write "$staging"
+(cd "$staging" && find . -maxdepth 1 -type f ! -name SHA256SUMS -exec sha256sum -- {} + > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
 snapshot="snapshot-$epoch-$$"
 chmod 700 "$staging"
-chmod 600 "$staging"/*
-python3 - "$staging" <<'PY_SYNC'
-import os, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-for path in [*root.iterdir(), root]:
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-PY_SYNC
+find "$staging" -maxdepth 1 -type f -exec chmod 600 {} +
+python3 deploy/backup/inventory.py sync "$staging"
 mv "$staging" "$backup_dir/$snapshot"
 printf '%s\n' "$snapshot" > "$backup_dir/.last-verified.tmp"
 python3 -c 'import os, sys; fd=os.open(sys.argv[1], os.O_RDONLY); os.fsync(fd); os.close(fd)' "$backup_dir/.last-verified.tmp"

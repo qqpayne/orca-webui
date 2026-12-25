@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 T = TypeVar('T')
 JobState = Literal['draft', 'queued', 'waiting_dependency', 'blocked', 'preparing', 'running', 'transferring_results',
@@ -33,9 +33,14 @@ class ProjectInfo(BaseModel):
     id: UUID
     name: str
     description: str | None
-    created_by: UUID
-    created_at: datetime
+    created_by: UUID | None
+    created_at: datetime | None
     job_count: int
+    parent_id: UUID | None = None
+    relative_path: str | None = None
+    archived: bool = False
+    virtual: bool = False
+    revision: int = 0
 
 
 class Resources(BaseModel):
@@ -49,6 +54,7 @@ class AttemptSummary(BaseModel):
     number: int
     job_id: UUID
     computer_id: UUID
+    computer_name: str | None = None
     state: AttemptState
     accepted_at: datetime | None
     started_at: datetime | None
@@ -87,9 +93,9 @@ class FinalMetric(BaseModel):
 class JobInfo(BaseModel):
     id: UUID
     title: str
-    project_id: UUID
+    project_id: UUID | None
     project_name: str
-    author: UserInfo
+    author: UserInfo | None
     created_at: datetime
     updated_at: datetime
     state: JobState
@@ -112,6 +118,9 @@ class JobInfo(BaseModel):
     elapsed_seconds: float | None
     stop_pending: bool
     block_reason: BlockReason | None
+    relative_path: str | None = None
+    archived: bool = False
+    storage_reason: str | None = None
 
 
 class ActiveJob(BaseModel):
@@ -165,6 +174,7 @@ class QueueInfo(BaseModel):
     paused: bool
     active_attempt: AttemptSummary | None
     waiting: list[JobInfo]
+    diagnostics: list[dict] = Field(default_factory=list)
 
 
 class MoveInfo(BaseModel):
@@ -200,6 +210,7 @@ class TransferInfo(BaseModel):
     sha256: str
     committed_offset: int
     expected_revision: int | None
+    filesystem: bool = False
     state: TransferState
     published_revision: int | None
 

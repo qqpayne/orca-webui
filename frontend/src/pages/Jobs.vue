@@ -130,7 +130,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
         <div v-if="data.state === 'transferring_results'" class="muted">{{ statusLabel(data.state) }}</div>
         <p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p>
       </template></Column>
-      <Column header="Автор"><template #body="{ data }">{{ data.author.username }}</template></Column>
+      <Column header="Автор"><template #body="{ data }">{{ data.author?.username ?? '—' }}</template></Column>
       <Column field="created_at" header="Создан" sortable><template #body="{ data }">{{ formatDateTime(data.created_at) }}</template></Column>
       <Column header="Компьютер"><template #body="{ data }">
         <span v-if="nodeById.get(data.computer_id)?.archived_at">{{ nodeById.get(data.computer_id)?.name }}</span>

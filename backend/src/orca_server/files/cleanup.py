@@ -4,6 +4,7 @@ import logging
 from sqlalchemy import exists, select
 
 from orca_server.api.errors import ApiError
+from orca_server.db import has_legacy_storage
 from orca_server.models.jobs import Job, ManifestEntry
 from orca_server.models.attempts import Attempt
 from orca_server.models.storage import FileBlob, FileTransfer, LogStream
@@ -44,6 +45,8 @@ def mark_deleting(db, blob_id) -> bool:
 def collect_garbage(sessions, storage) -> int:
     """Commit the deleting marker before unlink. A crash leaves a recoverable marker."""
     with sessions.begin() as db:
+        if not has_legacy_storage(db):
+            return 0
         candidates = list(db.scalars(select(FileBlob.id).where(
             ~exists().where(ManifestEntry.blob_id == FileBlob.id),
             ~exists().where(LogStream.final_blob_id == FileBlob.id),
@@ -71,6 +74,8 @@ def collect_garbage(sessions, storage) -> int:
 
 def cleanup_abandoned(sessions, storage):
     with sessions.begin() as db:
+        if not has_legacy_storage(db):
+            return
         ids = list(db.scalars(select(FileTransfer.id).where(FileTransfer.state == 'abandoned', FileTransfer.blob_id.is_(None))))
     for transfer_id in ids:
         try:
@@ -83,3 +88,38 @@ def cleanup_abandoned(sessions, storage):
                         db.delete(transfer)
         except OSError:
             logger.warning('Staging cleanup deferred for %s', transfer_id)
+
+
+def cleanup_trash(sessions, root, volume_id):
+    import os
+    from shutil import rmtree
+    import stat
+    from uuid import UUID
+
+    from orca_server.db import tree_lock
+    from orca_server.files.paths import PathError, open_directory
+    from orca_server.files.volume import open_volume
+    from orca_server.models.jobs import OperationReceipt
+
+    with sessions.begin() as db:
+        tree_lock(db)
+        open_volume(root, expected_id=volume_id)
+        try:
+            with open_directory(root, ".ops/trash") as directory:
+                for name in os.listdir(directory):
+                    try:
+                        identity = UUID(name)
+                    except ValueError:
+                        continue
+                    receipt = db.get(OperationReceipt, identity)
+                    if receipt is None or receipt.volume_id != volume_id or receipt.kind not in {"delete_tree", "delete_input"}:
+                        continue
+                    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    if stat.S_ISDIR(info.st_mode):
+                        rmtree(name, dir_fd=directory)
+                    elif stat.S_ISREG(info.st_mode):
+                        os.unlink(name, dir_fd=directory)
+                os.fsync(directory)
+        except PathError as exc:
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                raise

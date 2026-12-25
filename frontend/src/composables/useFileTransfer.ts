@@ -38,7 +38,7 @@ export async function transferFile(jobId: string, file: File, relativePath: stri
     offset = result.committed_offset
     onProgress?.(offset)
   }
-  return api<{ entry: FileEntry; revision: number }>(url + '/complete', body('POST', { revision }))
+  return api<{ entry: FileEntry; revision: number }>(url + '/complete', body('POST', { revision: transfer.filesystem ? transfer.expected_revision : revision }))
 }
 
 export function abandonTransfer(jobId: string, transfer: Transfer, revision: number) {

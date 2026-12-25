@@ -13,6 +13,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from conftest import systemd_targets
+
 
 def wait_for(client, path, predicate, seconds=90):
     deadline = time.monotonic() + seconds
@@ -87,8 +89,8 @@ def test_stop_running_attempt_preserves_other_computer_and_saves_results():
             response = client.get(f"/attempts/{cancelled['latest_attempt_id']}/files/{file['id']}")
             response.raise_for_status()
             assert sha256(response.content).hexdigest() == file['sha256']
-        for container, job in zip(os.environ.get('ORCA_TEST_SYSTEMD_CONTAINERS', '').split(), [cancelled, finished]):
+        for container, job in zip(systemd_targets(), [cancelled, finished]):
             unit = f"orca-attempt@{job['latest_attempt_id']}.service"
-            result = subprocess.run(['docker', 'exec', container, 'systemctl', 'show', unit, '--property=ActiveState', '--value'],
+            result = subprocess.run([*container, 'systemctl', 'show', unit, '--property=ActiveState', '--value'],
                                     capture_output=True, text=True, check=True)
             assert result.stdout.strip() in {'inactive', 'failed'}

@@ -1,15 +1,17 @@
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
+import pytest
 
 from orca_server.main import create_app
 from orca_server.models.jobs import JOB_STATES, WAITING_STATES, Job
 from test_draft_contract import authenticated, create_draft
 
 
+@pytest.mark.legacy_storage
 def test_creation_sort_keeps_stable_pages_with_ties_and_deleted_cursor(migrated, api_client):
     app = create_app(migrated)
     with api_client(app) as client:
-        example = create_draft(client, authenticated(client))
+        example = create_draft(client, authenticated(client), legacy=True)
         when = datetime(2026, 12, 25, tzinfo=timezone.utc)
         oldest, earlier_tie, later_tie, newest = (UUID(int=value) for value in (4, 2, 3, 1))
         with app.state.sessions.begin() as db:
@@ -43,10 +45,11 @@ def test_creation_sort_keeps_stable_pages_with_ties_and_deleted_cursor(migrated,
         assert invalid.status_code == 422
 
 
+@pytest.mark.legacy_storage
 def test_state_filter_matches_a_group_within_the_selected_view(migrated, api_client):
     app = create_app(migrated)
     with api_client(app) as client:
-        example = create_draft(client, authenticated(client))
+        example = create_draft(client, authenticated(client), legacy=True)
         computer_id = UUID(client.get("/api/v1/computers").json()[0]["id"])
         with app.state.sessions.begin() as db:
             original = db.get(Job, UUID(example["id"]))
@@ -65,3 +68,25 @@ def test_state_filter_matches_a_group_within_the_selected_view(migrated, api_cli
         assert matching_states("queued,waiting_dependency", view="queue") == {"queued", "waiting_dependency"}
         for state in ("draft", "blocked", "succeeded", "failed", "interrupted", "cancelled"):
             assert matching_states(state) == {state}
+
+
+def test_discovered_calculation_exposes_inputs_and_stable_uuid(migrated, api_client):
+    from orca_server.main import create_app
+    from test_draft_contract import authenticated
+
+    base = migrated.server.file_root / "projects/Study/Imported"
+    base.mkdir(parents=True)
+    (base / "main.inp").write_bytes(b"! SP\n")
+    with api_client(create_app(migrated)) as client:
+        authenticated(client)
+        response = client.get("/api/v1/jobs", params={"search": "Imported"})
+        response.raise_for_status()
+        job, = response.json()["items"]
+        assert job["relative_path"] == "Study/Imported"
+        assert job["main_input_path"] == "main.inp"
+        path = f"/api/v1/jobs/{job['id']}"
+        assert client.get(path).json() == job
+        assert client.get(path + "/input/files", params={"relative_path": "main.inp"}).content == b"! SP\n"
+    with api_client(create_app(migrated)) as client:
+        authenticated(client)
+        assert client.get(path).json() == job

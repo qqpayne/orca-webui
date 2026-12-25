@@ -1,6 +1,7 @@
 from pathlib import PurePosixPath
 from typing import Literal
 from uuid import UUID
+from sqlalchemy import select
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
@@ -8,13 +9,15 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from orca_server.api import dto
 from orca_server.api.errors import ApiError
-from orca_server.api.input import read_chunk, storage
+from orca_server.api.input import read_chunk, storage, tree_file_response
+from orca_server.api.projects import project_tree
 from orca_server.auth.dependencies import agent_computer, bind_installation, installed_computer
 from orca_server.db import queue_lock
 from orca_server.files.logs import append_log, get_log, log_object_id, seal_log
 from orca_server.files.manifests import entries, entry_info, input_descriptor
 from orca_server.files.transfers import append_chunk, get_transfer, transfer_info
-from orca_server.jobs import attempts, dispatch, finalize
+from orca_server.jobs import attempts, dispatch, finalize, tree_agent
+from orca_server.models.attempts import Reservation
 from orca_server.models.identity import Computer
 from orca_server.models.jobs import Job, Manifest, ManifestEntry
 from orca_server.models.storage import FileBlob
@@ -100,19 +103,34 @@ class Finalize(BaseModel):
     terminal_event_seq: int = Field(gt=0, le=2**63-1)
 
 
+def tree_attempt(db, request, attempt_id, computer):
+    if db.get(Reservation, attempt_id) is None:
+        return None
+    return tree_agent.lookup(db, storage(request).root, project_tree(request, db), attempt_id, computer)
+
+
 @router.post("/poll", response_model=dto.PollInfo, response_model_exclude_unset=True)
 def poll(data: Poll, request: Request, computer: Computer = Depends(agent_computer)):
     bind_installation(request.app.state.sessions, computer.id, data.installation_id)
     with request.app.state.sessions.begin() as db:
-        result, error = dispatch.poll(db, computer.id, data, request.app.state.settings.server.heartbeat_seconds)
+        state = request.app.state
+        live = db.scalar(select(Reservation.attempt_id).where(Reservation.computer_id == computer.id))
+        index = project_tree(request, db) if live or data.last_receipt_id else None
+        result, error = dispatch.poll(db, computer.id, data, state.settings.server.heartbeat_seconds, index)
     if error:
         raise error
+    if data.ready_for_assignment and result["assignment"] is None and not data.local_attempt_id and not result["message"]:
+        result["assignment"] = dispatch.reserve_tree_job(state.sessions, state.settings.server.file_root, state.volume_id,
+                                                         computer.id, data.installation_id, state.file_operation_diagnostics)
     return result
 
 
 @router.get("/attempts/{attempt_id}", response_model=dto.AgentStatus, response_model_exclude_unset=True)
 def attempt_status(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return active.status()
         receipt = finalize.existing_receipt(db, attempt_id, computer)
         if receipt is not None:
             return {"state": receipt.outcome, "receipt": finalize.receipt_info(receipt), "stop": None}
@@ -122,6 +140,9 @@ def attempt_status(attempt_id: UUID, request: Request, computer: Computer = Depe
 @router.post("/attempts/{attempt_id}/accept", response_model=dto.AgentStatus, response_model_exclude_unset=True)
 def accept(attempt_id: UUID, data: Accept, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.accept(active, data.manifest_id, data.digest)
         queue_lock(db)
         return attempts.accept(db, attempts.get_attempt(db, attempt_id, computer, lock=True), data.manifest_id, data.digest)
 
@@ -129,6 +150,9 @@ def accept(attempt_id: UUID, data: Accept, request: Request, computer: Computer 
 @router.get("/attempts/{attempt_id}/input-manifest", response_model=dto.InputManifest, response_model_exclude_unset=True)
 def input_manifest(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return active.describe_input()
         attempt = attempts.get_attempt(db, attempt_id, computer)
         manifest = db.get(Manifest, attempt.prepared_manifest_id)
         job = db.get(Job, attempt.job_id)
@@ -139,6 +163,14 @@ def input_manifest(attempt_id: UUID, request: Request, computer: Computer = Depe
 @router.get("/attempts/{attempt_id}/input-files/{entry_id}", response_class=FileResponse, responses=dto.FILE_RESPONSE)
 def input_file(attempt_id: UUID, entry_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            item = next((entry for entry in active.describe_input()["entries"] if entry["entry_id"] == str(entry_id)), None)
+            if item is None:
+                raise ApiError(404, "entry_not_found", "Input file not found")
+            response = tree_file_response(active.root, active.job.path, item["relative_path"], request.headers.get("range"))
+            response.headers["X-File-SHA256"] = item["sha256"]
+            return response
         attempt = attempts.get_attempt(db, attempt_id, computer)
         entry = db.get(ManifestEntry, entry_id)
         if entry is None or entry.manifest_id != attempt.prepared_manifest_id:
@@ -151,6 +183,9 @@ def input_file(attempt_id: UUID, entry_id: UUID, request: Request, computer: Com
 @router.post("/attempts/{attempt_id}/authorize-launch", response_model=dto.LaunchPermission, response_model_exclude_unset=True)
 def authorize(attempt_id: UUID, data: Authorization, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.authorize(active, data)
         queue_lock(db)
         return attempts.authorize(db, attempts.get_attempt(db, attempt_id, computer, lock=True), data)
 
@@ -158,6 +193,9 @@ def authorize(attempt_id: UUID, data: Authorization, request: Request, computer:
 @router.post("/attempts/{attempt_id}/events", response_model=dto.AgentStatus, response_model_exclude_unset=True)
 def event(attempt_id: UUID, data: Event, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.event(active, data)
         queue_lock(db)
         return attempts.event(db, attempts.get_attempt(db, attempt_id, computer, lock=True), data)
 
@@ -165,12 +203,18 @@ def event(attempt_id: UUID, data: Event, request: Request, computer: Computer = 
 @router.get("/attempts/{attempt_id}/stop", response_model=dto.StopInfo, response_model_exclude_unset=True)
 def stop(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return {"stop": tree_agent.stop_info(active.reservation)}
         return {"stop": dispatch.stop_info(attempts.get_attempt(db, attempt_id, computer))}
 
 
 @router.get("/attempts/{attempt_id}/logs/{channel}/status", response_model=dto.LogStatus, response_model_exclude_unset=True)
 def log_status(attempt_id: UUID, channel: str, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.log_status(active, channel)
         attempts.get_attempt(db, attempt_id, computer)
         stream = get_log(db, attempt_id, channel)
         blob = db.get(FileBlob, stream.final_blob_id) if stream.final_blob_id else None
@@ -184,6 +228,9 @@ async def log_chunk(attempt_id: UUID, channel: str, request: Request, computer: 
 
     def write():
         with request.app.state.sessions.begin() as db:
+            active = tree_attempt(db, request, attempt_id, computer)
+            if active:
+                return {"committed_offset": tree_agent.log_chunk(active, channel, offset, data, digest)}
             attempts.get_attempt(db, attempt_id, computer)
             stream = get_log(db, attempt_id, channel, lock=True)
             committed = append_log(storage(request), stream, offset, data, digest)
@@ -193,6 +240,8 @@ async def log_chunk(attempt_id: UUID, channel: str, request: Request, computer: 
     # Parse after committing the durable cursor. A parser failure cannot undo that cursor.
     def parse():
         with request.app.state.sessions.begin() as db:
+            if db.get(Reservation, attempt_id) is not None:
+                return
             stream = get_log(db, attempt_id, channel, lock=True)
             files = storage(request)
             path = files.blob_path(log_object_id(attempt_id, channel)) if stream.final_blob_id else files.part_path(log_object_id(attempt_id, channel))
@@ -204,6 +253,9 @@ async def log_chunk(attempt_id: UUID, channel: str, request: Request, computer: 
 @router.post("/attempts/{attempt_id}/logs/{channel}/seal", response_model=dto.LogSeal, response_model_exclude_unset=True)
 def log_seal(attempt_id: UUID, channel: str, data: FileMetadata, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.log_seal(active, channel, data.size_bytes, data.sha256)
         attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
         if attempt.state not in ("uploading", "succeeded", "failed", "interrupted", "cancelled"):
             raise ApiError(409, "invalid_attempt_state", "Logs can be sealed only after process completion")
@@ -216,6 +268,13 @@ def log_seal(attempt_id: UUID, channel: str, data: FileMetadata, request: Reques
 @router.post("/attempts/{attempt_id}/result-manifest", status_code=201, response_model=dto.InventoryInfo, response_model_exclude_unset=True)
 def declare(attempt_id: UUID, data: Inventory, request: Request, response: Response, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            result, created = tree_agent.declare(active, data.manifest_digest,
+                [entry.model_dump(mode="json") for entry in data.entries],
+                [item.model_dump(mode="json", exclude_none=True) for item in data.diagnostics])
+            response.status_code = 201 if created else 200
+            return result
         attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
         result, created = finalize.declare_inventory(db, attempt, data.manifest_digest,
             [entry.model_dump(mode="json") for entry in data.entries],
@@ -227,6 +286,9 @@ def declare(attempt_id: UUID, data: Inventory, request: Request, response: Respo
 @router.get("/attempts/{attempt_id}/result-manifest", response_model=dto.InventoryInfo, response_model_exclude_unset=True)
 def inventory(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.inventory_info(active)
         attempt = attempts.get_attempt(db, attempt_id, computer)
         if attempt.result_manifest_id is None:
             raise ApiError(409, "inventory_missing", "Result manifest has not been declared")
@@ -236,6 +298,9 @@ def inventory(attempt_id: UUID, request: Request, computer: Computer = Depends(i
 @router.get("/attempts/{attempt_id}/transfers/{transfer_id}", response_model=dto.TransferInfo, response_model_exclude_unset=True)
 def transfer_status(attempt_id: UUID, transfer_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.transfer_status(active, transfer_id)
         attempts.get_attempt(db, attempt_id, computer)
         return transfer_info(get_transfer(db, "attempt", attempt_id, transfer_id))
 
@@ -246,6 +311,9 @@ async def transfer_chunk(attempt_id: UUID, transfer_id: UUID, request: Request, 
 
     def write():
         with request.app.state.sessions.begin() as db:
+            active = tree_attempt(db, request, attempt_id, computer)
+            if active:
+                return {"committed_offset": tree_agent.transfer_chunk(active, transfer_id, offset, data, digest)}
             attempts.get_attempt(db, attempt_id, computer)
             transfer = get_transfer(db, "attempt", attempt_id, transfer_id, lock=True)
             return {"committed_offset": append_chunk(storage(request), transfer, offset, data, digest)}
@@ -256,6 +324,9 @@ async def transfer_chunk(attempt_id: UUID, transfer_id: UUID, request: Request, 
 @router.post("/attempts/{attempt_id}/transfers/{transfer_id}/complete", response_model=dto.PublishedResult, response_model_exclude_unset=True)
 def transfer_complete(attempt_id: UUID, transfer_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.transfer_complete(active, transfer_id)
         attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
         transfer = get_transfer(db, "attempt", attempt_id, transfer_id, lock=True)
         return finalize.publish_result_file(db, storage(request), attempt, transfer)
@@ -271,6 +342,9 @@ def replay_finalize(receipt, data: Finalize):
 @router.post("/attempts/{attempt_id}/finalize", response_model=dto.Receipt, response_model_exclude_unset=True)
 def finish(attempt_id: UUID, data: Finalize, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            return tree_agent.finalize(db, active, data.manifest_id, data.manifest_digest, data.terminal_event_seq)
         receipt = finalize.existing_receipt(db, attempt_id, computer)
         if receipt is not None:
             return replay_finalize(receipt, data)
@@ -296,6 +370,11 @@ def finish(attempt_id: UUID, data: Finalize, request: Request, computer: Compute
 @router.get("/attempts/{attempt_id}/receipt", response_model=dto.Receipt, response_model_exclude_unset=True)
 def receipt(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
+        active = tree_attempt(db, request, attempt_id, computer)
+        if active:
+            if active.record.receipt is None:
+                raise ApiError(409, "receipt_incomplete", "Terminal receipt is not yet available")
+            return tree_agent.acknowledge_result(db, active, active.record)
         existing = finalize.existing_receipt(db, attempt_id, computer)
         if existing is None:
             attempts.get_attempt(db, attempt_id, computer)

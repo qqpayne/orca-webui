@@ -8,6 +8,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from conftest import systemd_targets
+
 from test_dependency_chain import draft
 from test_systemd_stop import wait_for
 
@@ -32,12 +34,12 @@ def test_execution_cannot_access_protected_agent_files():
         response = client.get(f"/attempts/{attempt}/files/{probe['id']}")
         response.raise_for_status()
         assert all(response.json().values()), response.json()
-        containers = os.environ.get('ORCA_TEST_SYSTEMD_CONTAINERS', '').split()
+        containers = systemd_targets()
         if containers:
             # The sudo rule admits only the validated UUID attempt helper operations.
-            result = subprocess.run(['docker', 'exec', containers[0], 'runuser', '-u', 'orca-agent', '--', 'sudo', '-n',
+            result = subprocess.run([*containers[0], 'runuser', '-u', 'orca-agent', '--', 'sudo', '-n',
                                      '/usr/bin/systemctl', 'stop', 'dbus.service'], capture_output=True)
             assert result.returncode != 0
-            result = subprocess.run(['docker', 'exec', containers[0], 'runuser', '-u', 'orca-agent', '--', 'sudo', '-n',
+            result = subprocess.run([*containers[0], 'runuser', '-u', 'orca-agent', '--', 'sudo', '-n',
                                      '/opt/orca-agent/.venv/bin/python', '-I', '-m', 'orca_agent.runner', 'control', 'stop', 'not-a-uuid'], capture_output=True)
             assert result.returncode != 0

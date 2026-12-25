@@ -1,14 +1,18 @@
 from datetime import datetime, timezone
 from hashlib import sha256
+from io import StringIO
+import json
+import sys
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
 
-from orca_server.api.errors import ApiError
+from orca_server import admin
+from orca_server.db import queue_lock
 from orca_server.files.manifests import canonical_digest, result_descriptor
 from orca_server.main import create_app
-from orca_server.models.identity import Computer
+from orca_server.models.identity import Computer, User
 from orca_server.models.jobs import UserAction
 from test_draft_contract import authenticated
 from test_queue_contract import queued
@@ -61,9 +65,13 @@ def test_retry_retains_prepared_manifest_and_history(migrated, api_client):
         assert client.get(base).json()['attempts'][0]['state'] == 'interrupted'
 
 
-def test_unknown_receipt_hold_and_operator_rebind(migrated, api_client):
-    from orca_server.admin import apply_reconciliation, inspect_computer
+def set_reconcile_input(monkeypatch, settings, computer_id, report, confirmation='yes', author='bob'):
+    monkeypatch.setattr(admin, 'load_settings', lambda: settings)
+    monkeypatch.setattr(sys, 'argv', ['orca_server.admin', 'reconcile', '--computer', str(computer_id), '--author', author])
+    monkeypatch.setattr(sys, 'stdin', StringIO(json.dumps(report, indent=2) + f'\n\nRecovered node\n{confirmation}\n'))
 
+
+def test_unknown_receipt_hold_and_interactive_rebind(migrated, api_client, monkeypatch, capsys):
     app = create_app(migrated)
     with api_client(app) as client:
         headers = authenticated(client)
@@ -75,29 +83,58 @@ def test_unknown_receipt_hold_and_operator_rebind(migrated, api_client):
         auth = {'Authorization': 'Bearer token-one'}
         assert client.post('/api/v1/agent/poll', json=body, headers=auth).status_code == 409
         queued(client, headers, str(computer_id))
-        with app.state.sessions.begin() as db:
-            snapshot = inspect_computer(db, computer_id)
-            assert snapshot['reconciliation_required'] and snapshot['reason'] == 'unknown_receipt'
         assert client.post('/api/v1/agent/poll', json={**body, 'last_receipt_id': None}, headers=auth).json()['assignment'] is None
         new_installation = uuid4()
-        evidence = {'installation_id': str(new_installation), 'active_attempt_id': None,
-                    'active_unit': False, 'old_installation_inactive': True, 'protected_copy_verified': True}
-        with pytest.raises(ApiError), app.state.sessions.begin() as db:
-            apply_reconciliation(db, computer_id, 'alice', 'rebind-idle', installation, None,
-                                 snapshot['queue_revision'] - 1, new_installation, evidence, 'Stale')
+        report = {'installation_id': str(new_installation), 'computer_id': None, 'authorization_id': None,
+                  'active_attempt_id': None, 'active_unit': False, 'active_units': [], 'last_receipt_id': body['last_receipt_id']}
+        set_reconcile_input(monkeypatch, migrated, computer_id, report, author='unknown')
+        with pytest.raises(SystemExit):
+            admin.main()
+        assert 'unknown_author' in capsys.readouterr().err
+
+        set_reconcile_input(monkeypatch, migrated, computer_id, report)
+        with pytest.raises(SystemExit):
+            admin.main()
+        assert 'unknown_receipt' in capsys.readouterr().err
+
+        report['last_receipt_id'] = None
+        set_reconcile_input(monkeypatch, migrated, computer_id, report, confirmation='no')
+        admin.main()
+        assert 'Reconciliation cancelled' in capsys.readouterr().out
+
+        def change_queue_during_confirmation(prompt=''):
+            if prompt.startswith('Apply'):
+                with app.state.sessions.begin() as db:
+                    queue_lock(db)
+                    db.get(Computer, computer_id).queue_revision += 1
+            return read_input(prompt)
+
+        set_reconcile_input(monkeypatch, migrated, computer_id, report)
+        read_input = input
+        with monkeypatch.context() as context:
+            context.setattr('builtins.input', change_queue_during_confirmation)
+            with pytest.raises(SystemExit):
+                admin.main()
+        assert 'reconciliation_conflict' in capsys.readouterr().err
         with app.state.sessions.begin() as db:
-            apply_reconciliation(db, computer_id, 'alice', 'rebind-idle', installation, None,
-                                 snapshot['queue_revision'], new_installation, evidence, 'Restored idle node')
+            assert db.get(Computer, computer_id).reconciliation_required
+            assert db.scalar(select(UserAction).where(UserAction.action == 'reconcile')) is None
+
+        set_reconcile_input(monkeypatch, migrated, computer_id, report)
+        admin.main()
+        output = capsys.readouterr().out
+        assert f'Bind installation {new_installation}' in output
+        assert 'Reconciliation applied' in output
         result = client.post('/api/v1/agent/poll', json={**body, 'installation_id': str(new_installation), 'last_receipt_id': None}, headers=auth)
         assert result.status_code == 200 and result.json()['assignment']
         with app.state.sessions.begin() as db:
             assert db.get(Computer, computer_id).installation_id == new_installation
-            assert db.scalar(select(UserAction).where(UserAction.action == 'reconcile')) is not None
+            entry = db.scalars(select(UserAction).where(UserAction.action == 'reconcile')).one()
+            assert entry.actor_id == db.scalar(select(User.id).where(User.username == 'bob'))
+            assert entry.details['reason'] == 'Recovered node'
 
 
-def test_reservation_and_reconciliation_survive_app_restart(migrated, api_client):
-    from orca_server.admin import apply_reconciliation, inspect_computer
-
+def test_reservation_and_reconciliation_survive_app_restart(migrated, api_client, monkeypatch, capsys):
     installation = uuid4()
     auth = {'Authorization': 'Bearer token-one'}
     body = {'installation_id': str(installation), 'agent_version': '0.1.0', 'configured_cores': 1,
@@ -118,14 +155,17 @@ def test_reservation_and_reconciliation_survive_app_restart(migrated, api_client
         authenticated(client)
         snapshot = client.get(f'/api/v1/computers/{node}').json()
         assert snapshot['reconciliation_required'] and snapshot['active_job']['attempt_id'] == str(attempt)
-        evidence = {'installation_id': str(installation), 'active_attempt_id': str(attempt), 'authorization_id': None,
-                    'active_unit': False, 'journal_verified': True, 'protected_copy_verified': True, 'old_installation_inactive': True}
-        with pytest.raises(ApiError), restarted.state.sessions.begin() as db:
-            apply_reconciliation(db, node, 'alice', 'rebind-idle', installation, attempt, snapshot['queue_revision'],
-                                 installation, evidence, 'Unsafe rebind')
-        with restarted.state.sessions.begin() as db:
-            apply_reconciliation(db, node, 'alice', 'resume-known', installation, attempt, snapshot['queue_revision'],
-                                 installation, evidence, 'Verified original journal')
+        report = {'installation_id': str(installation), 'computer_id': str(node), 'authorization_id': None,
+                  'active_attempt_id': None, 'active_unit': False, 'active_units': [], 'last_receipt_id': None}
+        set_reconcile_input(monkeypatch, migrated, node, report)
+        with pytest.raises(SystemExit):
+            admin.main()
+        assert 'unsafe_resume' in capsys.readouterr().err
+
+        report['active_attempt_id'] = str(attempt)
+        set_reconcile_input(monkeypatch, migrated, node, report)
+        admin.main()
+        assert f'Resume exchange for attempt {attempt}' in capsys.readouterr().out
         recovered = client.post('/api/v1/agent/poll', headers=auth, json={**body, 'local_attempt_id': str(attempt), 'ready_for_assignment': False})
         assert recovered.status_code == 200
         assert recovered.json()['assignment']['attempt_id'] == str(attempt)

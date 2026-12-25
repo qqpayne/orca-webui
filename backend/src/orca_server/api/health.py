@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from orca_server.api.errors import ApiError
 from orca_server.db import alembic_config
+from orca_server.files.volume import VolumeError, open_volume
 
 router = APIRouter(tags=["health"])
 
@@ -21,6 +22,9 @@ def live():
 @router.get("/health/ready")
 def ready(request: Request):
     settings = request.app.state.settings
+    volume_id = request.app.state.volume_id
+    if volume_id is None:
+        raise ApiError(503, "storage_unavailable", "Configured storage volume is unavailable")
     if request.app.state.storage_recovery_failures:
         raise ApiError(503, "storage_recovery_required", "Saved file integrity requires operator inspection")
     try:
@@ -33,10 +37,11 @@ def ready(request: Request):
     except (SQLAlchemyError, OSError):
         raise ApiError(503, "database_unavailable", "Database is unavailable") from None
     try:
+        open_volume(settings.server.file_root, expected_id=volume_id)
         with NamedTemporaryFile(dir=settings.server.file_root, prefix=".health-") as probe:
             probe.write(b"ready")
             probe.flush()
             os.fsync(probe.fileno())
-    except OSError:
+    except (OSError, VolumeError):
         raise ApiError(503, "storage_unavailable", "File storage is unavailable") from None
     return {"status": "ok"}

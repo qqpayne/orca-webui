@@ -1,8 +1,10 @@
+import os
 from uuid import UUID
 
 import pytest
 
 from orca_server.files.paths import PathError, canonical_path, open_regular, resolve_reference, storage_key, validate_tree
+from orca_server.files import paths
 
 
 @pytest.mark.parametrize("path", ["", "/etc/passwd", "C:x", "a\\b", "a//b", "a/./b", "a/../b", "a/", "a\x00b"])
@@ -40,3 +42,24 @@ def test_read_requires_regular_unlinked_file(tmp_path):
     with pytest.raises(PathError):
         with open_regular(tmp_path, "folder/file"):
             pass
+
+
+@pytest.mark.parametrize("path", [
+    ".orca-job.json", "folder/.orca-project.json", "attempts/001/main.inp",
+    "ATTEMPTS/001/main.inp", "folder/.orca-store.json", ".uploads/upload",
+    ".ops/intent", "nested/.stversions/data", ".orca-tmp-123", "bad\nname",
+])
+def test_rejects_protected_input_destinations(path):
+    with pytest.raises(PathError):
+        paths.input_path(path)
+
+
+def test_input_path_preserves_relative_spelling():
+    assert paths.input_path("folder/геометрия.xyz") == "folder/геометрия.xyz"
+
+
+def test_special_file_is_rejected_without_waiting(tmp_path):
+    os.mkfifo(tmp_path / "pipe")
+    with pytest.raises(PathError):
+        with open_regular(tmp_path, "pipe"):
+            pytest.fail("A named pipe must not be opened as an input file")

@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Select from 'primevue/select'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
-import { archiveJob, deleteJob, getJob, retryJob, statusLabel, type Job } from '../api/jobs'
+import { archiveJob, deleteJob, getJob, patchDraft, retryJob, statusLabel, type Job } from '../api/jobs'
 import { cancelJob } from '../api/queues'
 import { ApiError, errorMessage } from '../api/client'
 import { getComputer, type Computer } from '../api/computers'
@@ -13,6 +13,7 @@ import AttemptSummary from '../components/AttemptSummary.vue'
 import ProgressView from '../components/ProgressView.vue'
 import OutputView from '../components/OutputView.vue'
 import AttemptFiles from '../components/AttemptFiles.vue'
+import TreeDownload from '../components/TreeDownload.vue'
 import { useAttemptPolling } from '../composables/useAttemptPolling'
 import { formatDateTime, formatTime } from '../dateTime'
 
@@ -20,6 +21,7 @@ const route = useRoute(), router = useRouter()
 const job = ref<Job | null>(null), error = ref('')
 const node = ref<Computer | null>(null)
 const terminal = computed(() => job.value !== null && ['succeeded', 'failed', 'interrupted', 'cancelled'].includes(job.value.state))
+const canManage = computed(() => terminal.value || (!!job.value?.relative_path && job.value.state === "draft"))
 const confirmDelete = ref(false), historyBusy = ref(false), historyError = ref(''), blockers = ref<string[]>([])
 const nodeError = ref('')
 const actionBusy = ref(false), actionError = ref('')
@@ -67,6 +69,12 @@ async function archive() {
   catch (cause) { historyError.value = errorMessage(cause); await refresh() }
   finally { historyBusy.value = false }
 }
+async function rename() {
+  if (!job.value) return
+  const title = window.prompt('Новое имя папки расчёта', job.value.title)?.trim()
+  if (!title || title === job.value.title) return
+  await runAction(current => patchDraft(current.id, current.revision, { title }))
+}
 async function remove() {
   if (!job.value) return
   historyBusy.value = true; historyError.value = ''; blockers.value = []
@@ -100,21 +108,24 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
   <template v-if="job">
     <RouterLink class="table-link" to="/jobs">← Расчёты</RouterLink>
     <header class="page-header page-heading detail-heading">
-      <div><p class="muted">{{ job.project_name }}</p><h1>{{ job.title }}</h1></div>
+      <div><p class="muted">{{ job.relative_path || job.project_name }}</p><h1>{{ job.title }}</h1></div>
       <div class="button-group"><span class="status" :data-state="job.state">{{ statusLabel(job.state) }}</span>
         <span v-if="job.queue_position !== null" class="muted">Место в очереди {{ job.queue_position }}</span>
         <Button v-if="canRetry" label="Повторить расчёт" :loading="actionBusy" @click="runAction(retryJob)" />
         <Button v-else-if="canCancel" :label="['preparing', 'running'].includes(job.state) ? 'Остановить' : 'Отменить'"
           severity="danger" outlined :loading="actionBusy" @click="cancel" />
-        <Button v-if="terminal" :label="job.archived_at ? 'Вернуть из архива' : 'Архивировать'" severity="secondary" :disabled="historyBusy" @click="archive" />
-        <Button v-if="terminal" label="Удалить расчёт" severity="danger" outlined :disabled="historyBusy" @click="confirmDelete = true; historyError = ''; blockers = []" />
+        <TreeDownload v-if="job.relative_path" kind="jobs" :id="job.id" @error="actionError = $event">Скачать расчёт</TreeDownload>
+        <Button v-if="job.relative_path && job.state === 'draft' && !job.archived_at" label="Переименовать" text @click="rename" />
+        <Button v-if="canManage" :label="job.archived_at ? 'Вернуть из архива' : 'Архивировать'" severity="secondary" :disabled="historyBusy" @click="archive" />
+        <Button v-if="canManage" label="Удалить расчёт" severity="danger" outlined :disabled="historyBusy" @click="confirmDelete = true; historyError = ''; blockers = []" />
       </div>
     </header>
     <p v-if="job.archived_at" class="muted">В архиве</p>
+    <div v-if="job.storage_reason" role="alert" class="error-message">{{ job.storage_reason }}</div>
     <p v-if="job.stop_pending" class="muted">Остановка запрошена. Ожидание сохранения результатов.</p>
     <div v-if="actionError" role="alert" class="error-message">{{ actionError }}</div>
     <Dialog v-model:visible="confirmDelete" modal header="Удалить расчёт окончательно?" :style="{ width: 'min(92vw, 480px)' }">
-      <p>Расчёт «{{ job.title }}», история и файлы будут удалены. Подготовленные файлы других расчётов сохранятся.</p>
+      <p>Расчёт «{{ job.relative_path || job.title }}», история и файлы будут удалены. Подготовленные файлы других расчётов сохранятся.</p>
       <p v-if="historyError" role="alert" class="error-message">{{ historyError }}</p>
       <ul v-if="blockers.length"><li v-for="id in blockers" :key="id"><RouterLink class="table-link" :to="`/jobs/${id}`">{{ id }}</RouterLink></li></ul>
       <template #footer><Button label="Отмена" severity="secondary" :disabled="historyBusy" @click="confirmDelete = false" /><Button label="Удалить окончательно" severity="danger" :loading="historyBusy" @click="remove" /></template>

@@ -83,3 +83,29 @@ class AttemptEvent(Base):
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     payload_digest: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class Reservation(Base):
+    """Exclusive live execution and protocol cursors for a filesystem attempt UUID."""
+
+    __tablename__ = "reservations"
+    __table_args__ = (
+        CheckConstraint("last_event_seq >= 0", name="reservation_event_seq"),
+        CheckConstraint("stdout_offset >= 0 AND stderr_offset >= 0", name="reservation_log_offsets"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(Uuid, unique=True)
+    volume_id: Mapped[UUID] = mapped_column(ForeignKey("storage_volume.id"))
+    computer_id: Mapped[UUID] = mapped_column(ForeignKey("computers.id"), unique=True)
+    installation_id: Mapped[UUID] = mapped_column(Uuid)
+    manifest_id: Mapped[UUID] = mapped_column(Uuid)
+    last_path: Mapped[str] = mapped_column(Text)
+    authorization_id: Mapped[UUID | None] = mapped_column(Uuid)
+    stop_command_id: Mapped[UUID | None] = mapped_column(Uuid)
+    stop_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_event_seq: Mapped[int] = mapped_column(BigInteger, default=0)
+    last_event_digest: Mapped[str | None] = mapped_column(String(64))
+    stdout_offset: Mapped[int] = mapped_column(BigInteger, default=0)
+    stderr_offset: Mapped[int] = mapped_column(BigInteger, default=0)
+    result_offsets: Mapped[dict] = mapped_column(JSONB, default=dict)

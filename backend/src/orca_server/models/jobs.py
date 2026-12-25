@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum, ForeignKey, SmallInteger, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -115,3 +115,38 @@ class UserAction(Base):
     action: Mapped[str] = mapped_column(Text)
     happened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     details: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class StorageVolume(Base):
+    __tablename__ = "storage_volume"
+    __table_args__ = (CheckConstraint("slot = 1", name="single_storage_volume"),)
+
+    slot: Mapped[int] = mapped_column(SmallInteger, primary_key=True, default=1)
+    id: Mapped[UUID] = mapped_column(Uuid, unique=True)
+
+
+class QueueEntry(Base):
+    """Current assignment and order for a filesystem job UUID."""
+
+    __tablename__ = "queue_entries"
+    __table_args__ = (
+        UniqueConstraint("computer_id", "position", name="queue_position_unique", deferrable=True, initially="DEFERRED"),
+        CheckConstraint("position IS NULL OR position > 0", name="queue_positive_position"),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    volume_id: Mapped[UUID] = mapped_column(ForeignKey("storage_volume.id"))
+    computer_id: Mapped[UUID] = mapped_column(ForeignKey("computers.id"))
+    position: Mapped[int | None] = mapped_column(BigInteger)
+    last_path: Mapped[str] = mapped_column(Text)
+
+
+class OperationReceipt(Base):
+    """Durable DB-side acknowledgement of a compound filesystem operation."""
+
+    __tablename__ = "operation_receipts"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    volume_id: Mapped[UUID] = mapped_column(ForeignKey("storage_volume.id"))
+    kind: Mapped[str] = mapped_column(Text)
+    acknowledged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
