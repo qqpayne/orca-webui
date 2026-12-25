@@ -42,12 +42,15 @@ const visibleRows = computed(() => {
 })
 const rootLabel = computed(() => place.value.archived ? 'Архив' : 'Все проекты')
 const rootRoute = computed(() => projectRoute({ archived: place.value.archived }))
+const folderPath = computed(() => {
+  const contents = page.value
+  return contents?.folder ? [...contents.ancestors, contents.folder] : knownPaths.get(currentPlace.value) ?? []
+})
 const breadcrumbs = computed(() => {
   const here = place.value
-  const chain = page.value?.folder ? [...page.value.ancestors, page.value.folder] : knownPaths.get(currentPlace.value) ?? []
   return [
     { label: rootLabel.value, route: here.folder ? rootRoute.value : null },
-    ...chain.map(folder => ({
+    ...folderPath.value.map(folder => ({
       label: folder.name,
       route: folder.id === here.folder ? null : projectRoute({ ...here, folder: folder.id }),
     })),
@@ -62,9 +65,11 @@ const name = ref('')
 const description = ref('')
 const formError = ref('')
 const busy = ref(false)
+const actionFolder = computed(() => page.value?.folder ?? (loading.value ? folderPath.value.at(-1) : undefined))
+const creationDisabled = computed(() => busy.value || Boolean(place.value.folder && !page.value?.folder))
 const canCreateProject = computed(() => !place.value.archived &&
-  (!place.value.folder || page.value?.folder?.source === 'filesystem'))
-const canCreateJob = computed(() => !place.value.archived && page.value?.folder && !page.value.folder.virtual)
+  (!place.value.folder || actionFolder.value?.source === 'filesystem'))
+const canCreateJob = computed(() => !place.value.archived && actionFolder.value && !actionFolder.value.virtual)
 const areaLabel = computed(() => place.value.archived ? 'Архив' : 'Рабочие')
 const rowTypes = { project: 'Проект', job: 'Расчёт', file: 'Файл' }
 const rowIcons = { project: '📁', job: '⚗', file: '📄' }
@@ -194,7 +199,7 @@ async function writeRow<T>(item: FolderRow | JobRow, write: () => Promise<T>, ap
 }
 
 function openCreate(kind: 'project' | 'job') {
-  if (busy.value) return
+  if (creationDisabled.value) return
   formError.value = ''
   name.value = ''
   description.value = ''
@@ -243,8 +248,10 @@ async function saveCreation() {
     } else if (form.kind === 'project') {
       const created = await createProject(title, description.value, folder?.id)
       if (currentPlace.value !== placeAtStart) return
-      createdRow.value = { kind: 'project', id: created.id, name: created.name, source: 'filesystem',
+      const row: FolderRow = { kind: 'project', id: created.id, name: created.name, source: 'filesystem',
         virtual: false, relative_path: created.relative_path ?? undefined, revision: created.revision ?? 0 }
+      knownPaths.set(placeKey({ ...place.value, folder: row.id }), [...folderPath.value, row])
+      createdRow.value = row
     }
     search.value = ''
     createForm.value = null
@@ -274,12 +281,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="page-header page-heading">
+  <header class="page-header page-heading project-heading">
     <h1>Проекты</h1>
     <div class="project-actions">
       <Button v-if="canCreateProject" :label="place.folder ? 'Создать подпроект' : 'Создать проект'"
-        :severity="place.folder ? 'secondary' : undefined" :disabled="busy" @click="openCreate('project')" />
-      <Button v-if="canCreateJob" label="Создать расчёт" :disabled="busy" @click="openCreate('job')" />
+        :severity="place.folder ? 'secondary' : undefined" :disabled="creationDisabled" @click="openCreate('project')" />
+      <Button v-if="canCreateJob" label="Создать расчёт" :disabled="creationDisabled" @click="openCreate('job')" />
     </div>
   </header>
 
@@ -375,6 +382,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.project-heading { min-height: 2.5rem; }
+.project-heading .project-actions { flex-wrap: wrap; }
+@media (max-width: 800px) {
+  .project-heading { display: grid; grid-template-rows: auto minmax(2.5rem, auto); }
+}
 .project-breadcrumb { margin-bottom: 16px; padding-inline: 0; overflow: visible; }
 .project-breadcrumb :deep(ol) { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 .project-breadcrumb :deep(li) { min-width: 0; }

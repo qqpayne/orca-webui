@@ -3,6 +3,7 @@
   color: #172733;
   background: #f5f7f8;
   font-synthesis: none;
+  scrollbar-gutter: stable;
   --p-primary-color: #176e68;
 }
 * { box-sizing: border-box; }
@@ -47,7 +48,7 @@ h1 { font-size: 1.65rem; letter-spacing: -.035em; margin: 0; }
 .page-header { margin-bottom: 24px; }
 .empty-state { padding: 44px 24px; border: 1px solid #dbe2e5; background: #fff; border-radius: 10px; color: #556b73; }
 @media (max-width: 700px) {
-  .app-shell { grid-template-columns: 1fr; }
+  .app-shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid #dbe2e5; padding: 12px; }
   .sidebar nav { display: flex; overflow-x: auto; margin-top: 12px; }
   .content { padding: 16px; }

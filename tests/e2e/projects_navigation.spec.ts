@@ -93,8 +93,26 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   await page.getByRole('button', { name: 'Создать подпроект' }).click()
   await page.getByLabel('Название проекта').fill('Empty project')
   await page.getByRole('button', { name: 'Сохранить' }).click()
-  await page.getByRole('link', { name: 'Empty project', exact: true }).click()
+  const subproject = page.getByRole('link', { name: 'Empty project', exact: true })
+  const subprojectUrl = new URL((await subproject.getAttribute('href'))!, page.url())
+  let resume!: () => void
+  const waitBeforeReading = new Promise<void>(resolve => { resume = resolve })
+  await page.route(url => url.pathname === '/api/v1/projects/contents' &&
+    url.searchParams.get('parent_id') === subprojectUrl.searchParams.get('folder'), async route => {
+    await waitBeforeReading
+    await route.continue()
+  }, { times: 1 })
+  let searchPositionWhileLoading
+  try {
+    await subproject.click()
+    await expect(page.getByRole('status')).toContainText('Загружается содержимое папки…')
+    await expect(page.getByRole('button', { name: 'Создать расчёт' })).toBeDisabled()
+    searchPositionWhileLoading = await search.boundingBox()
+  } finally {
+    resume()
+  }
   await expect(page.getByText('Папка пуста.')).toBeVisible()
+  expect(await search.boundingBox()).toEqual(searchPositionWhileLoading)
   await trail.getByRole('link', { name: 'Все проекты' }).click()
   await expect(page).toHaveURL(/\/projects$/)
 })
