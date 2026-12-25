@@ -45,7 +45,7 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   await page.goto(href)
   await page.reload()
   const trail = page.getByRole('navigation', { name: 'Путь проекта' })
-  await expect(trail.getByText('Runs', { exact: true })).toBeVisible()
+  await expect(trail.getByRole('heading', { name: 'Runs', level: 1 })).toHaveAttribute('aria-current', 'location')
   await expect(trail.getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/projects?folder=' + series.id)
   const entries = page.locator('.project-item a')
   await expect(entries).toHaveText(subprojects.slice(0, 25))
@@ -91,9 +91,10 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
   }
 
   await page.getByRole('button', { name: 'Создать подпроект' }).click()
-  await page.getByLabel('Название проекта').fill('Empty project')
+  const longFolderName = 'ОченьДлиннаяПапка'.repeat(5)
+  await page.getByLabel('Название проекта').fill(longFolderName)
   await page.getByRole('button', { name: 'Сохранить' }).click()
-  const subproject = page.getByRole('link', { name: 'Empty project', exact: true })
+  const subproject = page.getByRole('link', { name: longFolderName, exact: true })
   const subprojectUrl = new URL((await subproject.getAttribute('href'))!, page.url())
   let resume!: () => void
   const waitBeforeReading = new Promise<void>(resolve => { resume = resolve })
@@ -112,7 +113,12 @@ test('opens mixed contents by URL, pages and searches, and returns from a job', 
     resume()
   }
   await expect(page.getByText('Папка пуста.')).toBeVisible()
+  const heading = trail.getByRole('heading', { name: longFolderName, level: 1 })
+  await expect(heading).toBeVisible()
+  expect(await heading.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   expect(await search.boundingBox()).toEqual(searchPositionWhileLoading)
-  await trail.getByRole('link', { name: 'Все проекты' }).click()
+  await trail.getByRole('link', { name: 'Проекты', exact: true }).click()
   await expect(page).toHaveURL(/\/projects$/)
+  await expect(page.getByRole('heading', { name: 'Проекты', level: 1 })).toBeVisible()
+  await expect(trail).toHaveCount(0)
 })

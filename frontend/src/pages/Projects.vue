@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Archive, FileText, FlaskConical, FolderClosed, FolderOpen } from '@lucide/vue'
-import Breadcrumb from 'primevue/breadcrumb'
+import { Archive, ChevronRight, FileText, FlaskConical, FolderClosed, FolderOpen } from '@lucide/vue'
 import Button from 'primevue/button'
 import DataView from 'primevue/dataview'
 import Dialog from 'primevue/dialog'
@@ -42,7 +41,7 @@ const visibleRows = computed(() => {
   if (loading.value || readError.value) return [created]
   return [items.find(matchesCreated) ?? created, ...items.filter(item => !matchesCreated(item))]
 })
-const rootLabel = computed(() => place.value.archived ? 'Архив' : 'Все проекты')
+const rootLabel = computed(() => place.value.archived ? 'Архив' : 'Проекты')
 const rootRoute = computed(() => projectRoute({ archived: place.value.archived }))
 const folderPath = computed(() => {
   const contents = page.value
@@ -51,8 +50,9 @@ const folderPath = computed(() => {
 const breadcrumbs = computed(() => {
   const here = place.value
   return [
-    { label: rootLabel.value, route: here.folder ? rootRoute.value : null },
+    { key: 'root', label: rootLabel.value, route: rootRoute.value },
     ...folderPath.value.map(folder => ({
+      key: folder.id,
       label: folder.name,
       route: folder.id === here.folder ? null : projectRoute({ ...here, folder: folder.id }),
     })),
@@ -283,9 +283,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="page-header page-heading project-heading">
-    <h1>Проекты</h1>
-    <div class="project-actions">
+  <header class="page-header project-heading">
+    <nav v-if="breadcrumbs.length > 1" aria-label="Путь проекта" class="project-breadcrumb">
+      <ol>
+        <li v-for="(item, index) in breadcrumbs" :key="item.key">
+          <ChevronRight v-if="index > 0" :size="16" />
+          <RouterLink v-if="item.route" :to="item.route" aria-current-value="false">{{ item.label }}</RouterLink>
+          <h1 v-else aria-current="location">{{ item.label }}</h1>
+        </li>
+      </ol>
+    </nav>
+    <h1 v-else>
+      <RouterLink v-if="place.folder" :to="rootRoute" class="table-link" aria-current-value="false">{{ rootLabel }}</RouterLink>
+      <template v-else>{{ rootLabel }}</template>
+    </h1>
+    <div v-if="!place.archived" class="project-actions">
       <Button v-if="canCreateProject" :label="place.folder ? 'Создать подпроект' : 'Создать проект'"
         :severity="place.folder ? 'secondary' : undefined" :disabled="creationDisabled" @click="openCreate('project')" />
       <Button v-if="canCreateJob" label="Создать расчёт" :disabled="creationDisabled" @click="openCreate('job')" />
@@ -300,13 +312,6 @@ onBeforeUnmount(() => {
       <Archive :size="18" /> Архив
     </button>
   </nav>
-  <Breadcrumb :model="breadcrumbs" aria-label="Путь проекта" class="project-breadcrumb">
-    <template #item="{ item }">
-      <RouterLink v-if="item.route" :to="item.route" class="table-link" aria-current-value="false">{{ item.label }}</RouterLink>
-      <span v-else aria-current="location">{{ item.label }}</span>
-    </template>
-  </Breadcrumb>
-
   <div class="project-search">
     <InputText :model-value="search" @update:model-value="updateSearch" aria-label="Поиск по имени" placeholder="Поиск по имени" />
   </div>
@@ -390,11 +395,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.project-heading { min-height: 2.5rem; }
-.project-heading .project-actions { flex-wrap: wrap; }
+.project-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 2.5rem; }
+.project-heading h1 { overflow-wrap: anywhere; }
+.project-heading .project-actions { justify-content: flex-end; flex-wrap: wrap; min-height: 2.5rem; }
 @media (max-width: 800px) {
-  .project-heading { display: grid; grid-template-rows: auto minmax(2.5rem, auto); }
+  .project-heading { grid-template-columns: minmax(0, 1fr); }
+  .project-heading .project-actions { justify-content: flex-start; }
 }
+.project-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.project-breadcrumb li { display: flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 100%; }
+.project-breadcrumb svg { flex: none; color: #647981; }
+.project-breadcrumb a { color: #40565d; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.project-breadcrumb a:hover { color: #176e68; text-decoration: underline; }
 .project-areas {
   display: flex;
   flex-wrap: wrap;
@@ -406,9 +418,6 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: #fff;
 }
-.project-breadcrumb { margin-bottom: 16px; padding-inline: 0; overflow: visible; }
-.project-breadcrumb :deep(ol) { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
-.project-breadcrumb :deep(li) { min-width: 0; }
 .project-search { margin-bottom: 16px; }
 .project-search input { max-width: 100%; }
 .project-list { margin: 0; padding: 0; list-style: none; border: 1px solid #dbe2e5; border-radius: 10px; background: white; }
