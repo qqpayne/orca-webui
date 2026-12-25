@@ -114,6 +114,30 @@ test('shows a folder error with its path and distinguishes empty folders from em
   wrapper.unmount()
 })
 
+test.each([false, true])('shows the new subproject without filtering (in refreshed page: %s)', async inPage => {
+  vi.useFakeTimers()
+  const folder = { folder: lab }
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(contents([], folder))
+    .mockResolvedValueOnce(contents([], { ...folder, has_children: true }))
+    .mockResolvedValueOnce(Response.json({ ...series, parent_id: lab.id }, { status: 201 }))
+    .mockResolvedValueOnce(contents(inPage ? [series] : [], { ...folder, has_children: true }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { wrapper } = await open('/projects?folder=' + lab.id)
+  const search = wrapper.get('input[aria-label="Поиск по имени"]')
+  await search.setValue('Другой проект')
+  await vi.advanceTimersByTimeAsync(250)
+  await wrapper.get('button[aria-label="Создать подпроект"]').trigger('click')
+  await wrapper.get('#project-name').setValue(series.name)
+  await wrapper.get('[role="dialog"] form').trigger('submit')
+  await flushPromises()
+
+  expect((search.element as HTMLInputElement).value).toBe('')
+  expect(fetchMock.mock.calls[3]?.[0]).toBe('/api/v1/projects/contents?limit=25&parent_id=' + lab.id)
+  expect(wrapper.findAll('.project-item a').map(link => link.text())).toEqual(['Series'])
+  wrapper.unmount()
+})
+
 test('creates a draft in the resolved working folder, pins it immediately and deduplicates the refreshed page', async () => {
   vi.useFakeTimers()
   let respondToRefresh!: (response: Response) => void

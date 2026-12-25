@@ -31,12 +31,12 @@ const search = ref('')
 const cursor = ref<string | null>(null)
 const previous = ref<(string | null)[]>([])
 const nextCursor = computed(() => page.value?.next_cursor)
-const createdRow = ref<JobRow | null>(null)
+const createdRow = ref<FolderRow | JobRow | null>(null)
 const visibleRows = computed(() => {
   const items = page.value?.items ?? []
   const created = createdRow.value
   if (!created) return loading.value || readError.value ? [] : items
-  const matchesCreated = (item: ContentsRow) => item.kind === 'job' && item.id === created.id
+  const matchesCreated = (item: ContentsRow) => item.kind !== 'file' && item.id === created.id
   if (loading.value || readError.value) return [created]
   return [items.find(matchesCreated) ?? created, ...items.filter(item => !matchesCreated(item))]
 })
@@ -161,7 +161,7 @@ function itemPath(item: FolderRow | JobRow) {
 }
 
 function forgetCreated(item: FolderRow | JobRow) {
-  if (item.kind === 'job' && createdRow.value?.id === item.id) createdRow.value = null
+  if (createdRow.value?.id === item.id) createdRow.value = null
 }
 
 function jobRow(job: Job, folder: FolderRow): JobRow {
@@ -240,14 +240,13 @@ async function saveCreation() {
       const created = await createJob(folder.id, title)
       if (currentPlace.value !== placeAtStart) return
       createdRow.value = jobRow(created, folder)
-      search.value = ''
     } else if (form.kind === 'project') {
       const created = await createProject(title, description.value, folder?.id)
       if (currentPlace.value !== placeAtStart) return
-      createdRow.value = null
-      search.value = created.name
+      createdRow.value = { kind: 'project', id: created.id, name: created.name, source: 'filesystem',
+        virtual: false, relative_path: created.relative_path ?? undefined, revision: created.revision ?? 0 }
     }
-    if (currentPlace.value !== placeAtStart) return
+    search.value = ''
     createForm.value = null
     resetPagination()
     await refresh()
