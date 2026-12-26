@@ -64,7 +64,7 @@ async function save() {
         <div class="field-form"><label :for="`source-${index}`">Исходный расчёт</label><Select :input-id="`source-${index}`" v-model="item.source_job_id" :options="options" option-label="label" option-value="id" filter placeholder="Выберите расчёт" aria-label="Исходный расчёт" :disabled="disabled || busy" @change="dirty = true" /></div>
         <div class="field-form">
           <label :for="`source-path-${index}`">Файл из результатов исходного расчёта</label>
-          <InputText :id="`source-path-${index}`" v-model="item.source_path" placeholder="results/geometry.xyz" :disabled="disabled || busy" @input="dirty = true" />
+          <InputText :id="`source-path-${index}`" v-model="item.source_path" placeholder="geometry.xyz" :disabled="disabled || busy" @input="dirty = true" />
         </div>
         <div class="field-form">
           <label :for="`target-path-${index}`">Имя файла в текущем расчёте</label>
