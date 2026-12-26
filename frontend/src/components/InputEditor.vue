@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
+import type { MenuItem } from 'primevue/menuitem'
+import { FileText, FlaskConical, Plus } from '@lucide/vue'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
@@ -9,6 +11,7 @@ import { api, errorMessage } from '../api/client'
 import { body, bytesLabel, computers, deleteInputFile, getInput, inputFileUrl, inputPathUrl, moveInputFile, patchDraft, submitJob, type Computer, type FileEntry, type InputInfo, type Job, type Transfer } from '../api/jobs'
 import { abandonTransfer, transferFile } from '../composables/useFileTransfer'
 import DependencyEditor from './DependencyEditor.vue'
+import ProjectRowMenu from './ProjectRowMenu.vue'
 
 const props = defineProps<{ job: Job }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -24,6 +27,7 @@ const dependencyDirty = ref(false)
 const progress = ref('')
 const resume = ref<Transfer | null>(null)
 const resumeInput = ref<HTMLInputElement>()
+const uploadInput = ref<HTMLInputElement>()
 let editor: EditorView | null = null
 
 const current = computed(() => info.value?.main_input_path)
@@ -91,9 +95,36 @@ async function save() {
     dirty.value = false
   })
 }
-async function mainInput() {
-  if (!selected.value || !info.value) return
-  await work(async () => { await patchDraft(props.job.id, info.value!.revision, { main_input_path: selected.value!.relative_path }) })
+async function mainInput(entry: FileEntry) {
+  if (!info.value) return
+  await work(async () => { await patchDraft(props.job.id, info.value!.revision, { main_input_path: entry.relative_path }) })
+}
+function isMain(entry: FileEntry) {
+  return current.value === entry.relative_path
+}
+function download(entry: FileEntry) {
+  const link = document.createElement('a')
+  link.href = fileUrl(entry)
+  link.setAttribute('download', '')
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+function rowActions(entry: FileEntry): MenuItem[] {
+  const actions: MenuItem[] = [{ label: 'Скачать', command: () => download(entry) }]
+  if (!draft.value) return actions
+  if (entry.relative_path.toLowerCase().endsWith('.inp') && !isMain(entry)) {
+    actions.push({ label: 'Основной .inp', command: () => void mainInput(entry) })
+  }
+  if (props.job.relative_path) {
+    actions.push({
+      label: 'Переименовать',
+      disabled: dirty.value && selected.value?.id === entry.id,
+      command: () => void renameEntry(entry),
+    })
+  }
+  actions.push({ label: 'Удалить', command: () => void remove(entry) })
+  return actions
 }
 async function setComputer() {
   if (!info.value) return
@@ -107,15 +138,16 @@ async function remove(entry: FileEntry) {
     if (selected.value?.id === entry.id) { editor?.destroy(); editor = null; selected.value = null; dirty.value = false }
   })
 }
-async function moveSelected() {
-  const entry = selected.value
-  if (!entry || !info.value || dirty.value) return
+async function renameEntry(entry: FileEntry) {
+  if (!info.value || (dirty.value && selected.value?.id === entry.id)) return
+  const wasSelected = selected.value?.id === entry.id
   const path = window.prompt('Новое имя файла в папке расчёта', entry.relative_path)?.trim()
   if (!path || path === entry.relative_path) return
   if (path.includes('/') || path.includes('\\')) { error.value = 'Допустимо только имя файла без папки.'; return }
   await work(async () => {
     await moveInputFile(props.job.id, entry.relative_path, path, info.value!.revision)
     await refresh()
+    if (!wasSelected) return
     const moved = info.value?.uploaded_entries.find(item => item.relative_path === path)
     if (moved) await open(moved)
   })
@@ -150,17 +182,41 @@ onBeforeUnmount(() => editor?.destroy())
 <template>
   <div v-if="error" class="error-message" role="alert">{{ error }}</div>
   <div v-if="info">
-    <div v-if="draft" class="panel input-actions">
-      <div class="field-form">
-        <label for="job-computer">Компьютер</label>
-        <Select input-id="job-computer" v-model="selectedComputer" :options="availableNodes" option-label="name" option-value="id" placeholder="Выберите компьютер" :disabled="busy" @change="setComputer" />
-      </div>
-      <div><span class="muted">Основной входной файл</span><p>{{ current || 'Не выбран' }}</p></div>
-      <Button label="Поставить в очередь" :disabled="busy || !current || !selectedNode || dirty || dependencyDirty || !!info.pending_transfers.length" @click="submit" />
-    </div>
-    <div v-if="draft" class="panel file-controls">
-      <label class="file-button">Загрузить файлы<input type="file" multiple :disabled="busy" @change="uploadFiles($event)" /></label>
-      <span v-if="progress" role="status">{{ progress }}</span>
+    <div class="editor-layout">
+      <section class="panel tree-panel">
+        <div class="page-heading input-files-heading">
+          <h2>Входные файлы</h2>
+          <Button v-if="draft" text aria-label="Загрузить файлы" title="Загрузить файлы" :disabled="busy" @click="uploadInput?.click()">
+            <Plus :size="18" />
+          </Button>
+        </div>
+        <input v-if="draft" ref="uploadInput" type="file" multiple hidden :disabled="busy" @change="uploadFiles($event)" />
+        <span v-if="progress" role="status" class="muted upload-progress">{{ progress }}</span>
+        <ul v-if="info.uploaded_entries.length" class="project-list">
+          <li v-for="entry in info.uploaded_entries" :key="entry.id" class="project-row">
+            <span class="project-icon" :data-main="isMain(entry) || undefined" aria-hidden="true">
+              <component :is="isMain(entry) ? FlaskConical : FileText" :size="18" />
+            </span>
+            <div class="project-item">
+              <button type="button" class="table-link input-file-name" :disabled="busy" @click="open(entry)">{{ entry.relative_path }}</button>
+              <div class="muted">{{ isMain(entry) ? 'Основной .inp' : bytesLabel(entry.size_bytes) }}</div>
+            </div>
+            <ProjectRowMenu :name="entry.relative_path" :disabled="busy" :items="rowActions(entry)" />
+          </li>
+        </ul>
+        <p v-else class="empty-state">Файлы ещё не загружены.</p>
+      </section>
+      <section class="panel editor-panel">
+        <template v-if="selected">
+          <div class="editor-toolbar">
+            <strong>{{ selected.relative_path }}</strong>
+            <Button v-if="draft && dirty" label="Сохранить изменения" size="small" :disabled="busy" @click="save" />
+          </div>
+          <div v-if="selected.relative_path.toLowerCase().endsWith('.inp')" ref="editorParent" class="editor-host" />
+          <div v-else class="muted">{{ bytesLabel(selected.size_bytes) }} · SHA-256 {{ selected.sha256 }}</div>
+        </template>
+        <div v-else class="muted">Выберите входной файл для просмотра.</div>
+      </section>
     </div>
     <div v-if="info.pending_transfers.length" class="panel pending-list">
       <h2>Незавершённые передачи</h2>
@@ -179,29 +235,41 @@ onBeforeUnmount(() => editor?.destroy())
         <strong>{{ entry.relative_path }}</strong><span class="muted">{{ entry.provenance!.source_path }} · {{ entry.provenance!.source_attempt_uuid }}</span><a class="table-link" :href="fileUrl(entry)" download>Скачать</a>
       </div>
     </div>
-    <div class="editor-layout">
-      <section class="panel tree-panel">
-        <h2>Входные файлы</h2>
-        <div v-for="entry in info.uploaded_entries" :key="entry.id" class="file-row">
-          <button type="button" class="table-link" :disabled="busy" @click="open(entry)">{{ entry.relative_path }}</button>
-        </div>
-        <p v-if="!info.uploaded_entries.length" class="empty-state">Файлы ещё не загружены.</p>
-      </section>
-      <section class="panel editor-panel">
-        <template v-if="selected">
-          <div class="editor-toolbar">
-            <strong>{{ selected.relative_path }}</strong>
-            <a class="table-link" :href="fileUrl(selected)" download>Скачать</a>
-            <Button v-if="draft && selected.relative_path.toLowerCase().endsWith('.inp')" label="Основной .inp" size="small" severity="secondary" :disabled="busy" @click="mainInput" />
-            <Button v-if="draft && dirty" label="Сохранить изменения" size="small" :disabled="busy" @click="save" />
-            <Button v-if="draft && job.relative_path" label="Переименовать" size="small" text :disabled="busy || dirty" @click="moveSelected" />
-            <Button v-if="draft" label="Удалить" size="small" severity="danger" text :disabled="busy" @click="remove(selected)" />
-          </div>
-          <div v-if="selected.relative_path.toLowerCase().endsWith('.inp')" ref="editorParent" class="editor-host" />
-          <div v-else class="empty-state">{{ bytesLabel(selected.size_bytes) }} · SHA-256 {{ selected.sha256 }}</div>
-        </template>
-        <div v-else class="empty-state">Выберите входной файл для просмотра.</div>
-      </section>
+    <div v-if="draft" class="panel input-actions">
+      <div class="field-form">
+        <label for="job-computer">Компьютер</label>
+        <Select input-id="job-computer" v-model="selectedComputer" :options="availableNodes" option-label="name" option-value="id" placeholder="Выберите компьютер" :disabled="busy" @change="setComputer" />
+      </div>
+      <Button label="Поставить в очередь" :disabled="busy || !current || !selectedNode || dirty || dependencyDirty || !!info.pending_transfers.length" @click="submit" />
     </div>
   </div>
 </template>
+
+<style scoped>
+.input-files-heading { margin-bottom: 18px; }
+.input-files-heading h2 { margin-bottom: 0; }
+.upload-progress { display: block; margin-bottom: 12px; }
+.project-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--p-orca-border-base);
+  border-radius: 10px;
+  background: var(--p-orca-surface-base);
+}
+.project-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.project-row + .project-row { border-top: 1px solid var(--p-orca-border-subtle); }
+.project-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--p-orca-text-muted); background: var(--p-orca-surface-soft); }
+.project-icon[data-main] { color: var(--p-orca-accent-base); background: var(--p-orca-accent-soft); }
+.project-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.input-file-name {
+  display: block;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+</style>
