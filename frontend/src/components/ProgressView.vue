@@ -3,9 +3,10 @@ import { computed } from 'vue'
 import ProgressBar from 'primevue/progressbar'
 import type { Progress, Sample } from '../composables/useAttemptPolling'
 import { progressCharts } from '../composables/progressSeries'
-import { formatTime } from '../dateTime'
+import { formatRelative, useNow } from '../dateTime'
 import ProgressChart from './ProgressChart.vue'
 const props = defineProps<{ progress: Progress | null; samples: Sample[]; truncated?: boolean }>()
+const now = useNow()
 const charts = computed(() => progressCharts(props.samples))
 const percent = computed(() => props.progress?.total_points && props.progress.completed_points !== null
   ? Math.min(100, Math.round(100 * props.progress.completed_points / props.progress.total_points)) : null)
@@ -18,7 +19,7 @@ const percent = computed(() => props.progress?.total_points && props.progress.co
       <div><dt>Итерация</dt><dd>{{ progress?.iteration ?? '—' }}</dd></div>
       <div><dt>Прошло</dt><dd>{{ progress?.elapsed_seconds == null ? '—' : Math.floor(progress.elapsed_seconds) + ' с' }}</dd></div>
       <div v-if="progress?.completed_points !== null && progress?.completed_points !== undefined"><dt>Точки SCAN</dt><dd>{{ progress.completed_points }} / {{ progress.total_points ?? '—' }}</dd></div>
-      <div v-if="progress?.last_update"><dt>Данные получены</dt><dd>{{ formatTime(progress.last_update) }}</dd></div>
+      <div v-if="progress?.last_update"><dt>Данные получены</dt><dd>{{ formatRelative(progress.last_update, now) }}</dd></div>
     </dl>
     <ProgressBar v-if="percent !== null" :value="percent" />
     <p v-if="truncated" class="muted">Показаны последние 50 000 показателей.</p>

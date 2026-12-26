@@ -8,13 +8,14 @@ import ProgressBar from 'primevue/progressbar'
 import { archiveComputer, computers, issueEnrollment, type Computer } from '../api/computers'
 import { bytesLabel, statusLabel } from '../api/jobs'
 import { ApiError, errorMessage, session } from '../api/client'
-import { formatDateTime, formatTime } from '../dateTime'
+import { formatDateTime, formatRelative, useNow } from '../dateTime'
 
 const rows = ref<Computer[]>([])
 const showArchived = ref(false)
 const visibleRows = computed(() => rows.value.filter(node => Boolean(node.archived_at) === showArchived.value))
 const error = ref('')
 const lastUpdate = ref<Date | null>(null)
+const now = useNow()
 const archiveTarget = ref<Computer | null>(null)
 const archiveBusy = ref(false)
 const archiveError = ref('')
@@ -101,7 +102,7 @@ async function archive() {
 <template>
   <header class="page-header page-heading">
     <h1>{{ showArchived ? 'Архив компьютеров' : 'Компьютеры' }}</h1>
-    <span v-if="lastUpdate" class="muted">Обновлено {{ formatTime(lastUpdate) }}</span>
+    <span v-if="lastUpdate" class="muted">Обновлено {{ formatRelative(lastUpdate, now) }}</span>
     <Button :label="showArchived ? 'К списку компьютеров' : 'Архив'" severity="secondary" @click="showArchived = !showArchived" />
     <Button v-if="!showArchived && session?.user.can_enroll_agents" label="Добавить узел" @click="enrollmentOpen = true" />
   </header>
@@ -143,7 +144,7 @@ async function archive() {
       </template>
       <template #content>
         <template v-if="node.archived_at">
-          <p class="muted">Архивирован {{ formatDateTime(node.archived_at) }}</p>
+          <p class="muted">Архивирован {{ formatRelative(node.archived_at, now) }}</p>
           <RouterLink class="table-link" :to="{ path: '/jobs', query: { computer: node.id } }">Расчёты</RouterLink>
         </template>
         <template v-else>
@@ -152,8 +153,8 @@ async function archive() {
           <dl class="details-grid">
             <div><dt>ORCA</dt><dd>{{ node.orca_version ?? '—' }}</dd></div>
             <div><dt>Выделено</dt><dd>{{ node.configured_cores ?? '—' }} ядер · {{ node.configured_memory_mib === null ? '—' : `${node.configured_memory_mib} МиБ` }}</dd></div>
-            <div><dt>Последняя связь</dt><dd>{{ formatDateTime(node.last_seen_at) }}</dd></div>
-            <div><dt>Замер ресурсов</dt><dd>{{ formatDateTime(node.observed_at) }}</dd></div>
+            <div><dt>Последняя связь</dt><dd>{{ formatRelative(node.last_seen_at, now) }}</dd></div>
+            <div><dt>Замер ресурсов</dt><dd>{{ formatRelative(node.observed_at, now) }}</dd></div>
           </dl>
           <div class="resource">
             <span>CPU (все логические процессоры)</span><strong>{{ node.cpu_pct === null ? '—' : `${node.cpu_pct.toFixed(1)}%` }}</strong>

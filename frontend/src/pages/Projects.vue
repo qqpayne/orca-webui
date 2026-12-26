@@ -13,7 +13,7 @@ import {
   projectFileUrl, renameProject, statusLabel, type ContentsRow, type FolderContents, type FolderRow, type Job, type JobRow, type ProjectPathItem,
 } from '../api/jobs'
 import { ApiError, errorMessage } from '../api/client'
-import { formatDateTime } from '../dateTime'
+import { formatRelative, useNow } from '../dateTime'
 import { projectJobRoute, projectPlace, projectRoute, type ProjectPlace } from '../router'
 import AttachmentDownload from '../components/AttachmentDownload.vue'
 import BreadcrumbHeading from '../components/BreadcrumbHeading.vue'
@@ -25,6 +25,7 @@ import TreeDownload from '../components/TreeDownload.vue'
 const route = useRoute()
 const router = useRouter()
 const place = computed(() => projectPlace(route.query))
+const now = useNow()
 function placeKey(value: ProjectPlace) { return `${value.archived}:${value.folder ?? ''}` }
 const currentPlace = computed(() => placeKey(place.value))
 const knownPaths = new Map<string, ProjectPathItem[]>()
@@ -380,7 +381,7 @@ onBeforeUnmount(() => {
           fallback="Не удалось скачать файл." @error="actionError = $event">{{ item.name }}</AttachmentDownload>
         <div class="muted">
           {{ rowTypes[item.kind] }}<template v-if="item.kind === 'job'"> · {{ statusLabel(item.state) }} · Обновлено
-            <time :datetime="item.updated_at">{{ formatDateTime(item.updated_at) }}</time>
+            <time :datetime="item.updated_at">{{ formatRelative(item.updated_at, now) }}</time>
           </template>
           <template v-else-if="item.kind === 'project'"> · {{ formatCount(item.job_count, 'расчёт', 'расчёта', 'расчётов') }} · {{ formatCount(item.subproject_count, 'подпроект', 'подпроекта', 'подпроектов') }}</template>
         </div>

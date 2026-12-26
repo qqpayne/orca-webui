@@ -6,9 +6,10 @@ import Column from 'primevue/column'
 import { dashboard, type Dashboard } from '../api/dashboard'
 import { bytesLabel, statusLabel } from '../api/jobs'
 import { errorMessage } from '../api/client'
-import { formatTime } from '../dateTime'
+import { formatRelative, useNow } from '../dateTime'
 
 const data = ref<Dashboard | null>(null), error = ref(''), lastUpdate = ref<Date | null>(null)
+const now = useNow()
 let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 let stopped = false
@@ -22,7 +23,7 @@ onMounted(refresh)
 onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer) })
 </script>
 <template>
-  <header class="page-header page-heading"><h1>Обзор</h1><span v-if="lastUpdate" class="muted">Обновлено {{ formatTime(lastUpdate) }}</span></header>
+  <header class="page-header page-heading"><h1>Обзор</h1><span v-if="lastUpdate" class="muted">Обновлено {{ formatRelative(lastUpdate, now) }}</span></header>
   <p v-if="error" role="alert" class="error-message">{{ error }} Данные могут быть устаревшими.</p>
   <template v-if="data">
     <div class="stats-grid">

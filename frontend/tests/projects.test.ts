@@ -3,7 +3,6 @@ import PrimeVue from 'primevue/config'
 import Select from 'primevue/select'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { formatDateTime } from '../src/dateTime'
 import Projects from '../src/pages/Projects.vue'
 
 const lab = { kind: 'project', id: '11111111-1111-4111-8111-111111111111', name: 'Lab', relative_path: 'Lab', revision: 0, source: 'filesystem', virtual: false, job_count: 2, subproject_count: 1 }
@@ -77,6 +76,7 @@ test('paginates in both directions and cancels older search and page responses',
 
 test('changes the update order from the first page and keeps the current search', async () => {
   vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-25T12:11:12Z'))
   const older = { ...run, id: 'older', name: 'Older run', updated_at: '2026-12-23T10:00:00Z' }
   const folder = { folder: series, ancestors: [lab] }
   const fetchMock = vi.fn<typeof fetch>()
@@ -87,7 +87,7 @@ test('changes the update order from the first page and keeps the current search'
   vi.stubGlobal('fetch', fetchMock)
   const { wrapper } = await open('/projects?folder=' + series.id)
   expect(wrapper.get('time').attributes('datetime')).toBe(run.updated_at)
-  expect(wrapper.get('time').text()).toBe(formatDateTime(run.updated_at))
+  expect(wrapper.get('time').text()).toBe('3 часа назад')
   const search = wrapper.get('input[aria-label="Поиск в этом проекте"]')
   await search.setValue('run')
   await vi.advanceTimersByTimeAsync(250)

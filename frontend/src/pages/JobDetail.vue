@@ -14,10 +14,11 @@ import OutputView from '../components/OutputView.vue'
 import AttemptFiles from '../components/AttemptFiles.vue'
 import BreadcrumbHeading from '../components/BreadcrumbHeading.vue'
 import { useAttemptPolling } from '../composables/useAttemptPolling'
-import { formatDateTime, formatTime } from '../dateTime'
+import { formatRelative, useNow } from '../dateTime'
 import { projectPlace, projectRoute } from '../router'
 
 const route = useRoute(), router = useRouter()
+const now = useNow()
 const job = ref<JobDetail | null>(null), error = ref('')
 const breadcrumbs = computed(() => {
   const current = job.value
@@ -114,11 +115,11 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
     <div v-if="job.storage_reason" role="alert" class="error-message">{{ job.storage_reason }}</div>
     <p v-if="job.stop_pending" class="muted">Остановка запрошена. Ожидание сохранения результатов.</p>
     <div v-if="actionError" role="alert" class="error-message">{{ actionError }}</div>
-    <p v-if="node" class="muted">{{ node.name }} · {{ node.archived_at ? 'В архиве' : node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ formatDateTime(node.last_seen_at) }}</p>
+    <p v-if="node" class="muted">{{ node.name }} · {{ node.archived_at ? 'В архиве' : node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ formatRelative(node.last_seen_at, now) }}</p>
     <div v-if="nodeError" role="status" class="error-message">Сведения о компьютере могут быть устаревшими. {{ nodeError }}</div>
     <div v-if="job.attempts.length" class="attempt-selector">
       <Select :model-value="selectedAttempt" :options="job.attempts" option-label="number" option-value="id" placeholder="Последняя попытка" show-clear @update:model-value="selectAttempt" />
-      <small v-if="lastUpdate">Обновлено {{ formatTime(lastUpdate) }}</small>
+      <small v-if="lastUpdate">Обновлено {{ formatRelative(lastUpdate, now) }}</small>
     </div>
     <nav class="tabs" aria-label="Данные расчёта">
       <template v-for="item in tabs" :key="item.id">

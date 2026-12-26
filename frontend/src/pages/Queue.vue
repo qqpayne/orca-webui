@@ -10,7 +10,7 @@ import { computers, type Computer } from '../api/computers'
 import { getJob, statusLabel, type Job } from '../api/jobs'
 import { cancelJob, getQueue, moveJob, orderQueue, pauseQueue, type Queue } from '../api/queues'
 import { errorMessage } from '../api/client'
-import { formatTime } from '../dateTime'
+import { formatRelative, useNow } from '../dateTime'
 
 const route = useRoute()
 const nodes = ref<Computer[]>([])
@@ -20,6 +20,7 @@ const visibleNodes = computed(() => selected.value ? nodes.value.filter(node => 
 const error = ref('')
 const busy = ref(false)
 const lastUpdated = ref<Date | null>(null)
+const now = useNow()
 const moving = ref<Job | null>(null)
 const destination = ref<string | null>(null)
 const destinations = computed(() => nodes.value.filter(node => node.active && node.id !== moving.value?.computer_id))
@@ -96,7 +97,7 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer); controller?.abort()
   <header class="page-header page-heading">
     <h1>Очереди</h1>
     <RouterLink v-if="selected" class="table-link" to="/jobs/queue">Все компьютеры</RouterLink>
-    <span v-if="lastUpdated" class="muted">Обновлено {{ formatTime(lastUpdated) }}</span>
+    <span v-if="lastUpdated" class="muted">Обновлено {{ formatRelative(lastUpdated, now) }}</span>
   </header>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
   <section v-for="node in visibleNodes" :key="node.id" class="panel" :aria-label="node.name">
