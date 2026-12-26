@@ -87,7 +87,9 @@ def configure():
             internal = answer in ("y", "yes") if answer else default_internal
         else:
             internal = True
-        write_new(env_file, f"ORCA_HOST={host}\n" + ('ORCA_CADDY_TLS="tls internal"\n' if internal else ""))
+        files_dir = input("Server files directory [./local-data/files]: ").strip() or "./local-data/files"
+        write_new(env_file, f"ORCA_HOST={host}\nORCA_FILES_DIR={files_dir}\n"
+                  + ('ORCA_CADDY_TLS="tls internal"\n' if internal else ""))
 
     model = json.loads(compose("config", "--format", "json", capture_output=True).stdout)
     services = model["services"]
