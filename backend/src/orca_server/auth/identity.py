@@ -12,6 +12,7 @@ from orca_server.db import queue_lock, utcnow
 from orca_server.models.identity import Computer, Session, User
 
 PASSWORDS = PasswordHash.recommended()
+DUMMY_PASSWORD_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
 
 
 def sync_identities(db: DbSession, settings: Settings) -> None:
@@ -43,9 +44,9 @@ def sync_identities(db: DbSession, settings: Settings) -> None:
 
 def authenticate_user(db: DbSession, username: str, password: str) -> User | None:
     user = db.scalar(select(User).where(User.username == username, User.active).with_for_update())
-    # pwdlib performs dummy verification for an absent user to limit timing differences.
+    # Verify against a dummy hash for an absent user so timing does not reveal whether it exists.
     if user is None:
-        PASSWORDS.dummy_verify(password)
+        PASSWORDS.verify(password, DUMMY_PASSWORD_HASH)
         return None
     if not PASSWORDS.verify(password, user.password_hash):
         return None

@@ -25,6 +25,9 @@ def test_session_contract(migrated, api_client):
         wrong = client.post("/api/v1/session", headers=ORIGIN, json={"username": "alice", "password": "bad"})
         assert wrong.status_code == 401
         assert set(wrong.json()) >= {"code", "message"}
+        unknown = client.post("/api/v1/session", headers=ORIGIN, json={"username": "mallory", "password": "bad"})
+        assert unknown.status_code == 401
+        assert unknown.json() == wrong.json()
         response = login(client)
         assert response.json()["user"]["username"] == "alice"
         cookie = response.headers["set-cookie"].lower()
