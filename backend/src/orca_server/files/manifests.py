@@ -17,7 +17,7 @@ from orca_server.files.metadata import (
     JOB_RECORD, AttemptRecord, DependencyRecord, InputFile, InputManifest, JobRecord, Provenance, Record, RelativePath,
     read_record, revise, save_record,
 )
-from orca_server.files.paths import PathError, input_path, open_directory, open_regular, service_name, validate_tree
+from orca_server.files.paths import PathError, flat_input_path, input_path, open_directory, open_regular, service_name, validate_tree
 from orca_server.files.storage import copy_regular, sha256_stream
 from orca_server.models.jobs import Manifest, ManifestEntry
 from orca_server.models.storage import FileBlob
@@ -39,21 +39,16 @@ def describe_input(root: Path, job_path: str, relative_path: str) -> InputFile:
 
 
 def draft_files(root: Path, job_path: str) -> tuple[InputFile, ...]:
-    pending = [""]
+    """Input files live directly in the calculation folder; subfolders are not inputs."""
     files = []
-    while pending:
-        parent = pending.pop()
-        full = f"{job_path}/{parent}" if parent else job_path
-        with open_directory(root, full) as directory:
-            for name in sorted(os.listdir(directory)):
-                if service_name(name) or (not parent and name.casefold() == "attempts"):
-                    continue
-                relative_path = input_path(f"{parent}/{name}" if parent else name)
-                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-                if stat.S_ISDIR(info.st_mode):
-                    pending.append(relative_path)
-                else:
-                    files.append(describe_input(root, job_path, relative_path))
+    with open_directory(root, job_path) as directory:
+        for name in sorted(os.listdir(directory)):
+            if service_name(name) or name.casefold() == "attempts":
+                continue
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            files.append(describe_input(root, job_path, name))
     return tuple(sorted(files, key=lambda entry: entry.relative_path))
 
 
@@ -234,6 +229,14 @@ def result_descriptor(declared_entries: list[dict], diagnostics: list[dict]) -> 
 def clone_input(db: Session, source_id: UUID, job_id: UUID, kind: str, main_input_path: str, aliases: list[dict] | None = None) -> Manifest:
     source = entries(db, source_id)
     aliases = aliases or []
+    try:
+        flat_input_path(main_input_path)
+        for entry, _blob in source:
+            flat_input_path(entry.relative_path)
+        for alias in aliases:
+            flat_input_path(alias["relative_path"])
+    except PathError as exc:
+        raise ApiError(422, "invalid_input_path", str(exc)) from exc
     validate_tree([entry.relative_path for entry, _ in source] + [alias["relative_path"] for alias in aliases])
     lock_blobs(db, [blob.id for _, blob in source] + [alias["blob_id"] for alias in aliases])
     manifest = Manifest(id=uuid4(), kind=kind, job_id=job_id)
@@ -260,6 +263,7 @@ def publish_draft(db: Session, manifest_id: UUID, path: str, blob_id: UUID) -> M
     existing = db.scalars(select(ManifestEntry).where(ManifestEntry.manifest_id == manifest_id)).all()
     previous = next((entry for entry in existing if entry.relative_path == path), None)
     try:
+        flat_input_path(path)
         validate_tree([entry.relative_path for entry in existing if entry != previous] + [path])
     except PathError as exc:
         raise ApiError(422, "path_conflict", str(exc)) from None

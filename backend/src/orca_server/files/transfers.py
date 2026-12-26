@@ -15,9 +15,9 @@ from orca_server.api.errors import ApiError
 from orca_server.db import utcnow
 from orca_server.files.manifests import lock_blobs, publish_draft
 from orca_server.files.metadata import (
-    JOB_RECORD, HistoryEntry, InputFile, InputPath, JobRecord, Record, Sha256, read_record, revise, save_record,
+    JOB_RECORD, HistoryEntry, InputFile, InputPath, JobRecord, MetadataError, Record, Sha256, read_record, revise, save_record,
 )
-from orca_server.files.paths import PathError, input_path, open_directory, open_regular_at, storage_key
+from orca_server.files.paths import PathError, flat_input_path, input_path, open_directory, open_regular_at, storage_key
 from orca_server.files.storage import BLOCK_BYTES, Storage, append_prefix, integrity_error, publish, reconcile_prefix, sha256_stream, validate_chunk
 from orca_server.jobs.audit import audit
 from orca_server.jobs.drafts import require_draft, touch_job, checked_path
@@ -69,6 +69,10 @@ def _destination(root: Path, job_path: str, relative_path: str) -> tuple[InputFi
 
 def begin_draft_upload(root: Path, job_path: str, job: JobRecord, transfer_id: UUID, relative_path: str,
                        size: int, digest: str, revision: int) -> tuple[DraftUpload, bool]:
+    try:
+        flat_input_path(relative_path)
+    except PathError as exc:
+        raise ApiError(422, "invalid_path", str(exc)) from exc
     path = f".uploads/{job.id}/{transfer_id}/transfer.json"
     with open_directory(root, path.rpartition("/")[0], create=True):
         pass
@@ -94,6 +98,8 @@ def load_draft_upload(root: Path, job_id: UUID, transfer_id: UUID) -> DraftUploa
     try:
         upload = read_record(root, path, DraftUpload)
     except FileNotFoundError as exc:
+        raise ApiError(404, "transfer_not_found", "Transfer not found") from exc
+    except MetadataError as exc:
         raise ApiError(404, "transfer_not_found", "Transfer not found") from exc
     if (upload.job_id, upload.id) != (job_id, transfer_id):
         raise ApiError(409, "transfer_conflict", "Upload metadata does not match its saved location")
@@ -210,8 +216,8 @@ def pending_draft_uploads(root: Path, job_id: UUID) -> tuple[DraftUpload, ...]:
         path = f"{parent}/{transfer_id}/transfer.json"
         try:
             record = read_record(root, path, DraftUpload)
-        except FileNotFoundError:
-            continue  # Folder creation can precede publication of a new upload record.
+        except (FileNotFoundError, MetadataError):
+            continue  # Folder creation can precede publication; invalid records are orphaned leftovers.
         if (record.job_id, record.id) != (job_id, transfer_id):
             raise ApiError(409, "transfer_conflict", "Upload metadata does not match its saved location")
         if record.state in {"receiving", "publishing"}:

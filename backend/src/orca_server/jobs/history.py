@@ -11,7 +11,7 @@ from orca_server.api.errors import ApiError
 from orca_server.db import has_legacy_storage, lock_jobs, utcnow
 from orca_server.files.manifests import lock_blobs
 from orca_server.files.metadata import JOB_RECORD, PROJECT_RECORD, Author, HistoryEntry, JobRecord, ProjectRecord, revise
-from orca_server.files.paths import PathError, input_path, open_directory, open_regular, tree_component
+from orca_server.files.paths import PathError, flat_input_path, input_path, open_directory, open_regular, tree_component
 from orca_server.files.recovery import Operation, _confirm_relocation, acknowledge_move, begin_operation, confirm_move, read_operations
 from orca_server.files.storage import sha256_stream
 from orca_server.files.transfers import pending_draft_uploads
@@ -217,7 +217,7 @@ def change_tree_input(db, root, volume_id, index, entry, relative, destination, 
     try:
         input_path(relative)
         if destination is not None:
-            input_path(destination)
+            flat_input_path(destination)
     except PathError as exc:
         raise ApiError(422, "invalid_path", str(exc)) from exc
     if destination == relative:

@@ -1,6 +1,8 @@
 from hashlib import sha256
 from uuid import uuid4
 
+import pytest
+
 from orca_server.main import create_app
 from orca_server.models.identity import Computer
 from sqlalchemy import select
@@ -71,7 +73,7 @@ def test_draft_resume_publish_submit(migrated, api_client):
         headers = authenticated(client)
         job = create_draft(client, headers)
         data = b"! SP\n* xyz 0 1\nH 0 0 0\n*\n"
-        transfer = begin(client, headers, job, "folder/main.inp", data)
+        transfer = begin(client, headers, job, "main.inp", data)
         assert chunk(client, headers, transfer, data[:5], 0).json()["committed_offset"] == 5
         assert chunk(client, headers, transfer, data[:5], 0).json()["committed_offset"] == 5
         assert chunk(client, headers, transfer, b"bad", 9).status_code == 409
@@ -88,8 +90,8 @@ def test_draft_resume_publish_submit(migrated, api_client):
         revision = complete.json()["revision"]
         assert client.post(transfer + "/complete", headers=headers, json={"revision": job["revision"]}).json() == complete.json()
         assert client.get(base + "/input/files/" + entry["id"]).content == data
-        assert client.patch(base + "/draft", headers=headers, json={"revision": job["revision"], "main_input_path": "folder/main.inp"}).status_code == 409
-        patched = client.patch(base + "/draft", headers=headers, json={"revision": revision, "main_input_path": "folder/main.inp", "computer_id": computer_id})
+        assert client.patch(base + "/draft", headers=headers, json={"revision": job["revision"], "main_input_path": "main.inp"}).status_code == 409
+        patched = client.patch(base + "/draft", headers=headers, json={"revision": revision, "main_input_path": "main.inp", "computer_id": computer_id})
         assert patched.status_code == 200, patched.text
         submitted = client.post(base + "/submit", headers=headers, json={"revision": patched.json()["revision"], "computer_id": computer_id})
         assert submitted.status_code == 200, submitted.text
@@ -139,8 +141,8 @@ def test_submit_missing_reference_and_checksum_conflict(migrated, api_client):
     with api_client(app) as client:
         headers = authenticated(client)
         job = create_draft(client, headers)
-        data = b"! SP\n* xyzfile 0 1 ../missing.xyz\n"
-        transfer = begin(client, headers, job, "folder/main.inp", data)
+        data = b"! SP\n* xyzfile 0 1 missing.xyz\n"
+        transfer = begin(client, headers, job, "main.inp", data)
         invalid = client.put(transfer + "/chunks", headers={
             **headers, "Content-Type": "application/octet-stream", "Upload-Offset": "0",
             "X-Chunk-SHA256": "0" * 64,
@@ -153,7 +155,7 @@ def test_submit_missing_reference_and_checksum_conflict(migrated, api_client):
         with app.state.sessions.begin() as db:
             computer_id = str(db.scalar(select(Computer.id)))
         base = f"/api/v1/jobs/{job['id']}"
-        result = client.patch(base + "/draft", headers=headers, json={"revision": result.json()["revision"], "main_input_path": "folder/main.inp"})
+        result = client.patch(base + "/draft", headers=headers, json={"revision": result.json()["revision"], "main_input_path": "main.inp"})
         result = client.post(base + "/submit", headers=headers, json={"revision": result.json()["revision"], "computer_id": computer_id})
         assert result.status_code == 422
         assert result.json()["code"] == "missing_input_reference"
@@ -189,9 +191,9 @@ def test_filesystem_upload_resume_and_selection_are_persisted(migrated, api_clie
     with api_client(create_app(migrated)) as client:
         headers = authenticated(client)
         job, = client.get("/api/v1/jobs").json()["items"]
-        upload = begin(client, headers, job, "nested/main.inp", data)
+        upload = begin(client, headers, job, "main.inp", data)
         assert chunk(client, headers, upload, data[:3], 0).json()["committed_offset"] == 3
-        assert not (root / "nested/main.inp").exists()
+        assert not (root / "main.inp").exists()
     with api_client(create_app(migrated)) as client:
         headers = authenticated(client)
         assert client.get(upload).json()["committed_offset"] == 3
@@ -200,12 +202,12 @@ def test_filesystem_upload_resume_and_selection_are_persisted(migrated, api_clie
         assert complete.status_code == 200, complete.text
         assert client.post(upload + "/complete", headers=headers, json={"revision": job["revision"]}).json() == complete.json()
         base = f"/api/v1/jobs/{job['id']}"
-        assert client.get(base + "/input/files", params={"relative_path": "nested/main.inp"}).content == data
+        assert client.get(base + "/input/files", params={"relative_path": "main.inp"}).content == data
         edited = client.patch(base + "/draft", headers=headers, json={
-            "revision": complete.json()["revision"], "main_input_path": "nested/main.inp",
+            "revision": complete.json()["revision"], "main_input_path": "main.inp",
         })
         assert edited.status_code == 200, edited.text
-        assert edited.json()["main_input_path"] == "nested/main.inp"
+        assert edited.json()["main_input_path"] == "main.inp"
 
 
 def test_upload_publication_and_draft_rename_preserve_both_operations(migrated, api_client):
@@ -246,17 +248,53 @@ def test_input_path_mutation_checks_revision_and_preserves_a_fixed_input(migrate
             "revision": published["revision"], "main_input_path": "main.inp",
         }).json()
         path = base + "/input/files"
-        move = {"relative_path": "main.inp", "new_relative_path": "folder/new.inp", "revision": selected["revision"]}
+        move = {"relative_path": "main.inp", "new_relative_path": "new.inp", "revision": selected["revision"]}
         assert client.patch(path, json=move).status_code == 403
         assert client.patch(path, headers=headers, json={**move, "revision": 0}).status_code == 409
         moved = client.patch(path, headers=headers, json=move)
         assert moved.status_code == 200, moved.text
         assert client.get(path, params={"relative_path": "main.inp"}).status_code == 404
-        assert client.get(path, params={"relative_path": "folder/new.inp"}).content == b"! SP\n"
-        assert client.get(base).json()["main_input_path"] == "folder/new.inp"
+        assert client.get(path, params={"relative_path": "new.inp"}).content == b"! SP\n"
+        assert client.get(base).json()["main_input_path"] == "new.inp"
         node = client.get("/api/v1/computers").json()[0]
         queued = client.post(base + "/submit", headers=headers, json={"computer_id": node["id"], "revision": moved.json()["revision"]})
         assert queued.status_code == 200, queued.text
-        assert client.patch(path, headers=headers, json={**move, "relative_path": "folder/new.inp",
+        assert client.patch(path, headers=headers, json={**move, "relative_path": "new.inp",
                              "new_relative_path": "late.inp", "revision": queued.json()["revision"]}).status_code == 409
-        assert client.get(path, params={"relative_path": "folder/new.inp"}).content == b"! SP\n"
+        assert client.get(path, params={"relative_path": "new.inp"}).content == b"! SP\n"
+
+
+def test_nested_input_paths_are_rejected_on_every_creation_route(migrated, api_client):
+    with api_client(create_app(migrated)) as client:
+        headers = authenticated(client)
+        data = b"! SP\n"
+        job = create_draft(client, headers)
+        rejected = client.post(f"/api/v1/jobs/{job['id']}/input/transfers", headers=headers, json={
+            "client_transfer_id": str(uuid4()), "revision": job["revision"], "relative_path": "folder/main.inp",
+            "size_bytes": len(data), "sha256": sha256(data).hexdigest(),
+        })
+        assert rejected.status_code == 422, rejected.text
+
+        job = create_draft(client, headers)
+        transfer = begin(client, headers, job, "main.inp", data)
+        assert chunk(client, headers, transfer, data, 0).status_code == 200
+        published = client.post(transfer + "/complete", headers=headers, json={"revision": job["revision"]}).json()
+        base = f"/api/v1/jobs/{job['id']}"
+        nested_move = client.patch(base + "/input/files", headers=headers, json={
+            "relative_path": "main.inp", "new_relative_path": "folder/new.inp", "revision": published["revision"],
+        })
+        assert nested_move.status_code == 422, nested_move.text
+        assert client.get(base + "/input").json()["uploaded_entries"][0]["relative_path"] == "main.inp"
+
+
+@pytest.mark.legacy_storage
+def test_nested_input_paths_are_rejected_for_legacy_drafts(migrated, api_client):
+    with api_client(create_app(migrated)) as client:
+        headers = authenticated(client)
+        job = create_draft(client, headers, legacy=True)
+        data = b"! SP\n"
+        rejected = client.post(f"/api/v1/jobs/{job['id']}/input/transfers", headers=headers, json={
+            "client_transfer_id": str(uuid4()), "revision": job["revision"], "relative_path": "folder/main.inp",
+            "size_bytes": len(data), "sha256": sha256(data).hexdigest(),
+        })
+        assert rejected.status_code == 422, rejected.text

@@ -11,7 +11,7 @@ from orca_server.api.errors import ApiError
 from orca_server.db import utcnow
 from orca_server.files.manifests import draft_files, entries
 from orca_server.files.metadata import JOB_RECORD, AttemptRecord, Author, DependencyRecord, HistoryEntry, JobRecord, ResultFile, revise, save_record
-from orca_server.files.paths import PathError, canonical_path, input_path, resolve_reference, validate_tree
+from orca_server.files.paths import PathError, canonical_path, flat_input_path, resolve_reference, validate_tree
 from orca_server.files.tree import TreeEntry, TreeIndex
 from orca_server.jobs.audit import audit
 from orca_server.models.attempts import Attempt, AttemptReceipt
@@ -59,7 +59,7 @@ def resolve_tree_dependency(index: TreeIndex, dependency: DependencyRecord) -> R
 
 def tree_dependency_target(main_input: str, target: str) -> str:
     try:
-        return input_path(resolve_reference(main_input, target))
+        return flat_input_path(resolve_reference(main_input, target))
     except PathError as exc:
         raise ApiError(422, "unsafe_path", str(exc), {"relative_path": target}) from exc
 
@@ -140,7 +140,7 @@ def validate_targets(db: Session, job: Job, items: list[Dependency] | None = Non
         resolved = []
         for item in items:
             canonical_path(item.source_path)
-            resolved.append(resolve_reference(job.main_input_path, item.target_path))
+            resolved.append(flat_input_path(resolve_reference(job.main_input_path, item.target_path)))
         validate_tree(paths + resolved)
     except PathError as exc:
         raise ApiError(422, 'dependency_path_conflict', str(exc)) from None

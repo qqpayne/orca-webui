@@ -11,9 +11,9 @@ test('create a calculation, upload nested input, edit and submit', async ({ twoC
   const folder = join(root, 'sample')
   const name = `SCF study ${Date.now()}`
   try {
-    await mkdir(join(folder, 'geometry'), { recursive: true })
-    await writeFile(join(folder, 'geometry', 'molecule.xyz'), '1\nHydrogen serial test\nH 0 0 0\n')
-    await writeFile(join(folder, 'main.inp'), '! SP\n* xyzfile 0 1 geometry/molecule.xyz\n' +
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'molecule.xyz'), '1\nHydrogen serial test\nH 0 0 0\n')
+    await writeFile(join(folder, 'main.inp'), '! SP\n* xyzfile 0 1 molecule.xyz\n' +
       (process.env.ORCA_TEST_AGENT === '1' ? '# ORCA_FAKE_MODE=isolation\n# ORCA_FAKE_BINARY_BYTES=9437187\n' : ''))
     await page.goto('/login')
     await page.getByLabel('Имя пользователя').fill(process.env.ORCA_TEST_USERNAME ?? 'researcher-one')
@@ -31,9 +31,11 @@ test('create a calculation, upload nested input, edit and submit', async ({ twoC
     await page.getByRole('button', { name: 'Сохранить' }).click()
     await page.getByRole('link', { name: 'Single point', exact: true }).click()
     await expect(page).toHaveURL(/jobs\/.*from=projects/)
-    await page.locator('input[webkitdirectory]').setInputFiles(folder)
-    await page.getByRole('treeitem', { name: 'sample', exact: true }).getByRole('button').click()
-    await page.getByText('main.inp', { exact: true }).click()
+    await expect(page.getByText('Загрузить папку')).toHaveCount(0)
+    await page.locator('input[type=file][multiple]').setInputFiles([join(folder, 'molecule.xyz'), join(folder, 'main.inp')])
+    await page.getByRole('button', { name: 'molecule.xyz', exact: true }).click()
+    await expect(page.locator('.editor-panel')).toContainText('molecule.xyz')
+    await page.getByRole('button', { name: 'main.inp', exact: true }).click()
     const editor = page.locator('.cm-content')
     await expect(editor).toContainText('xyzfile')
     await editor.click()
@@ -59,7 +61,7 @@ test('create a calculation, upload nested input, edit and submit', async ({ twoC
       await expect(page.getByText('Исполненный .inp', { exact: false })).toHaveCount(0)
       await page.getByRole('link', { name: 'Input', exact: true }).click()
       await expect(page.getByText('Исполненный .inp', { exact: false })).toBeVisible()
-      const original = page.locator('.file-row').filter({ has: page.getByText('sample/main.inp', { exact: true }) })
+      const original = page.locator('.file-row').filter({ has: page.getByText('main.inp', { exact: true }) })
       await original.getByRole('button', { name: 'Просмотр' }).click()
       await expect(page.locator('pre')).toContainText('# browser save')
       const executed = page.locator('.file-row').filter({ hasText: 'Исполненный .inp' })

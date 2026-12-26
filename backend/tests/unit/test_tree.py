@@ -8,7 +8,7 @@ import pytest
 from orca_server.api.errors import ApiError
 from orca_server.db import utcnow
 from orca_server.files.logs import append_attempt_log, confirmed_attempt_log
-from orca_server.files.manifests import prepare_input_files, verify_input_files
+from orca_server.files.manifests import draft_files, prepare_input_files, verify_input_files
 from orca_server.files.metadata import (
     AttemptRecord, DependencyRecord, JobRecord, MetadataError, ResultFile, RevisionConflict, revise, save_record,
 )
@@ -127,6 +127,15 @@ def test_frozen_inventory_detects_modified_bytes_and_recovers(file_root):
     verify_input_files(file_root, path, manifest)
 
 
+def test_draft_files_ignore_subfolder_contents(file_root):
+    path = "projects/run"
+    job = file_root / path
+    (job / "geometry").mkdir(parents=True)
+    (job / "main.inp").write_bytes(b"! SP\n")
+    (job / "geometry" / "molecule.xyz").write_bytes(b"xyz")
+    assert [entry.relative_path for entry in draft_files(file_root, path)] == ["main.inp"]
+
+
 def test_upload_restarts_after_draft_folder_is_moved(file_root):
     volume = open_volume(file_root)
     user = User(id=uuid4(), username="jane")
@@ -134,7 +143,7 @@ def test_upload_restarts_after_draft_folder_is_moved(file_root):
     draft = create_tree_draft(file_root, scan_tree(file_root, volume.id), user, project.id, "Draft")
     content = b"input bytes"
     record = draft.record
-    upload, created = begin_draft_upload(file_root, draft.path, record, uuid4(), "nested/input.inp",
+    upload, created = begin_draft_upload(file_root, draft.path, record, uuid4(), "input.inp",
                                          len(content), sha256(content).hexdigest(), record.revision)
     assert created
     first, second = content[:5], content[5:]
@@ -150,7 +159,7 @@ def test_upload_restarts_after_draft_folder_is_moved(file_root):
     assert (file_root / upload.folder / "payload.part").read_bytes() == first
     upload = append_draft_upload(file_root, upload, 5, second, sha256(second).hexdigest())
     receipt = complete_draft_upload(file_root, new_path, restarted.record, upload, record.revision)
-    assert (file_root / new_path / "nested/input.inp").read_bytes() == content
+    assert (file_root / new_path / "input.inp").read_bytes() == content
     completed = load_draft_upload(file_root, restarted.id, upload.id)
     assert complete_draft_upload(file_root, new_path, restarted.record, completed, record.revision) == receipt
     assert not (file_root / draft.path).exists()
@@ -202,7 +211,7 @@ def test_dependency_preparation_copies_the_pinned_result(file_root):
     (file_root / attempt_path / output.stored_path).write_bytes(geometry)
     succeeded = revise(source.record, status="succeeded", latest_attempt_id=attempt.id)
     save_record(file_root, f"{source.path}/.orca-job.json", succeeded, expected_revision=source.record.revision)
-    declaration = DependencyRecord(id=uuid4(), source_job_id=source.id, source_path="geometry.xyz", target_path="inputs/copy.xyz")
+    declaration = DependencyRecord(id=uuid4(), source_job_id=source.id, source_path="geometry.xyz", target_path="copy.xyz")
     draft = revise(consumer.record, dependencies=(declaration,))
     frozen = freeze_input_files(file_root, consumer.path, draft)
     queued = revise(consumer.record, dependencies=(declaration,), manifest=frozen, status="queued")

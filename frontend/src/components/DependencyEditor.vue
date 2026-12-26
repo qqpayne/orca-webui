@@ -58,7 +58,7 @@ async function save() {
     </template>
     <template v-else>
       <p v-if="rows.length" id="dependency-target-help" class="muted">
-        Имя без папки помещает файл рядом с основным .inp. Путь к другой папке укажите относительно папки основного .inp.
+        Укажите только имя файла: результат будет сохранён под этим именем в папке расчёта рядом с основным .inp.
       </p>
       <div v-for="(item, index) in rows" :key="index" class="dependency-row">
         <div class="field-form"><label :for="`source-${index}`">Исходный расчёт</label><Select :input-id="`source-${index}`" v-model="item.source_job_id" :options="options" option-label="label" option-value="id" filter placeholder="Выберите расчёт" aria-label="Исходный расчёт" :disabled="disabled || busy" @change="dirty = true" /></div>
@@ -67,12 +67,12 @@ async function save() {
           <InputText :id="`source-path-${index}`" v-model="item.source_path" placeholder="results/geometry.xyz" :disabled="disabled || busy" @input="dirty = true" />
         </div>
         <div class="field-form">
-          <label :for="`target-path-${index}`">Имя или путь в текущем расчёте</label>
+          <label :for="`target-path-${index}`">Имя файла в текущем расчёте</label>
           <InputText :id="`target-path-${index}`" v-model="item.target_path" placeholder="start.xyz" aria-describedby="dependency-target-help" :disabled="disabled || busy" @input="dirty = true" />
         </div>
         <Button label="Убрать" severity="danger" text :disabled="disabled || busy" @click="remove(index)" />
       </div>
-      <Button v-if="dirty" label="Сохранить зависимости" :loading="busy" :disabled="disabled || rows.some(item => !item.source_job_id || !item.source_path.trim() || !item.target_path.trim())" @click="save" />
+      <Button v-if="dirty" label="Сохранить зависимости" :loading="busy" :disabled="disabled || rows.some(item => !item.source_job_id || !item.source_path.trim() || !item.target_path.trim() || item.target_path.includes('/') || item.target_path.includes('\\'))" @click="save" />
     </template>
   </section>
 </template>

@@ -58,6 +58,31 @@ def test_input_path_preserves_relative_spelling():
     assert paths.input_path("folder/геометрия.xyz") == "folder/геометрия.xyz"
 
 
+def test_flat_input_path_accepts_a_single_filename():
+    assert paths.flat_input_path("main.inp") == "main.inp"
+    assert paths.flat_input_path("геометрия.xyz") == "геометрия.xyz"
+
+
+@pytest.mark.parametrize("path", [
+    "folder/main.inp", "../main.inp", "./main.inp", "attempts", "ATTEMPTS",
+    ".orca-job.json", ".uploads", "bad\nname", "", "/main.inp", "a\\b",
+])
+def test_flat_input_path_rejects_nested_and_reserved_names(path):
+    with pytest.raises(PathError):
+        paths.flat_input_path(path)
+
+
+def test_input_file_record_requires_a_flat_path():
+    from pydantic import ValidationError
+
+    from orca_server.files.metadata import InputFile
+
+    digest = "0" * 64
+    assert InputFile(relative_path="main.inp", size_bytes=1, sha256=digest).relative_path == "main.inp"
+    with pytest.raises(ValidationError):
+        InputFile(relative_path="folder/main.inp", size_bytes=1, sha256=digest)
+
+
 def test_special_file_is_rejected_without_waiting(tmp_path):
     os.mkfifo(tmp_path / "pipe")
     with pytest.raises(PathError):

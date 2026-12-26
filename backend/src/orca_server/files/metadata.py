@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from orca_server.files.paths import PathError, canonical_path, input_path, open_directory, open_regular_at, validate_tree
+from orca_server.files.paths import PathError, canonical_path, flat_input_path, open_directory, open_regular_at, validate_tree
 from orca_server.files.storage import publish
 from orca_server.models.jobs import JOB_STATES
 
@@ -16,7 +16,7 @@ JOB_RECORD = ".orca-job.json"
 ATTEMPT_RECORD = ".orca-attempt.json"
 
 RelativePath = Annotated[str, AfterValidator(canonical_path)]
-InputPath = Annotated[str, AfterValidator(input_path)]
+InputPath = Annotated[str, AfterValidator(flat_input_path)]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 

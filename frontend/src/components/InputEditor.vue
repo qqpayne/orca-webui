@@ -2,8 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
-import Tree from 'primevue/tree'
-import type { TreeNode } from 'primevue/treenode'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
@@ -28,25 +26,6 @@ const resume = ref<Transfer | null>(null)
 const resumeInput = ref<HTMLInputElement>()
 let editor: EditorView | null = null
 
-const tree = computed(() => {
-  const roots: TreeNode[] = []
-  for (const entry of info.value?.uploaded_entries ?? []) {
-    const parts = entry.relative_path.split('/')
-    let list = roots
-    let key = ''
-    parts.forEach((part, index) => {
-      key += '/' + part
-      let node = list.find(item => item.key === key)
-      if (!node) {
-        node = { key, label: part, children: [], icon: index === parts.length - 1 ? undefined : 'folder' }
-        list.push(node)
-      }
-      if (index === parts.length - 1) node.data = entry
-      else list = node.children!
-    })
-  }
-  return roots
-})
 const current = computed(() => info.value?.main_input_path)
 const draft = computed(() => info.value !== null && !info.value.frozen)
 const availableNodes = computed(() => nodes.value.filter(node => node.active))
@@ -87,15 +66,14 @@ async function open(entry: FileEntry) {
     }) })
   } catch (cause) { error.value = errorMessage(cause) }
 }
-function selectNode(node: TreeNode) { if (node.data) void open(node.data as FileEntry) }
-async function uploadFiles(event: Event, folder = false) {
+async function uploadFiles(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
   if (!files.length || !info.value) return
   await work(async () => {
     for (const file of files) {
-      const path = folder ? file.webkitRelativePath : file.name
+      const path = file.name
       const result = await transferFile(props.job.id, file, path, info.value!.revision, undefined,
         offset => { progress.value = `${path} · ${bytesLabel(offset)} / ${bytesLabel(file.size)}` })
       info.value!.revision = result.revision
@@ -132,8 +110,9 @@ async function remove(entry: FileEntry) {
 async function moveSelected() {
   const entry = selected.value
   if (!entry || !info.value || dirty.value) return
-  const path = window.prompt('Новый относительный путь входного файла', entry.relative_path)?.trim()
+  const path = window.prompt('Новое имя файла в папке расчёта', entry.relative_path)?.trim()
   if (!path || path === entry.relative_path) return
+  if (path.includes('/') || path.includes('\\')) { error.value = 'Допустимо только имя файла без папки.'; return }
   await work(async () => {
     await moveInputFile(props.job.id, entry.relative_path, path, info.value!.revision)
     await refresh()
@@ -181,7 +160,6 @@ onBeforeUnmount(() => editor?.destroy())
     </div>
     <div v-if="draft" class="panel file-controls">
       <label class="file-button">Загрузить файлы<input type="file" multiple :disabled="busy" @change="uploadFiles($event)" /></label>
-      <label class="file-button">Загрузить папку<input type="file" webkitdirectory multiple :disabled="busy" @change="uploadFiles($event, true)" /></label>
       <span v-if="progress" role="status">{{ progress }}</span>
     </div>
     <div v-if="info.pending_transfers.length" class="panel pending-list">
@@ -204,7 +182,10 @@ onBeforeUnmount(() => editor?.destroy())
     <div class="editor-layout">
       <section class="panel tree-panel">
         <h2>Входные файлы</h2>
-        <Tree :value="tree" selection-mode="single" @node-select="selectNode" />
+        <div v-for="entry in info.uploaded_entries" :key="entry.id" class="file-row">
+          <button type="button" class="table-link" :disabled="busy" @click="open(entry)">{{ entry.relative_path }}</button>
+        </div>
+        <p v-if="!info.uploaded_entries.length" class="empty-state">Файлы ещё не загружены.</p>
       </section>
       <section class="panel editor-panel">
         <template v-if="selected">
@@ -213,7 +194,7 @@ onBeforeUnmount(() => editor?.destroy())
             <a class="table-link" :href="fileUrl(selected)" download>Скачать</a>
             <Button v-if="draft && selected.relative_path.toLowerCase().endsWith('.inp')" label="Основной .inp" size="small" severity="secondary" :disabled="busy" @click="mainInput" />
             <Button v-if="draft && dirty" label="Сохранить изменения" size="small" :disabled="busy" @click="save" />
-            <Button v-if="draft && job.relative_path" label="Изменить путь" size="small" text :disabled="busy || dirty" @click="moveSelected" />
+            <Button v-if="draft && job.relative_path" label="Переименовать" size="small" text :disabled="busy || dirty" @click="moveSelected" />
             <Button v-if="draft" label="Удалить" size="small" severity="danger" text :disabled="busy" @click="remove(selected)" />
           </div>
           <div v-if="selected.relative_path.toLowerCase().endsWith('.inp')" ref="editorParent" class="editor-host" />

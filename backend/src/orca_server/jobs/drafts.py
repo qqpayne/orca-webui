@@ -8,7 +8,7 @@ from orca_server.api.errors import ApiError
 from orca_server.db import has_legacy_storage, utcnow
 from orca_server.files.manifests import entries, entry_info
 from orca_server.files.metadata import JOB_RECORD, Author, HistoryEntry, JobRecord, ProjectRecord, revise, save_record
-from orca_server.files.paths import PathError, canonical_path, input_path, open_regular, tree_component
+from orca_server.files.paths import PathError, canonical_path, flat_input_path, open_regular, tree_component
 from orca_server.files.tree import TreeEntry, TreeIndex, create_directory_record
 from orca_server.jobs.audit import audit
 from orca_server.models.identity import Computer, User
@@ -68,7 +68,7 @@ def patch_tree_draft(db: Session, root: Path, volume_id: UUID, entry: TreeEntry,
         main = updates["main_input_path"]
         if main is not None:
             try:
-                if not input_path(main).lower().endswith(".inp"):
+                if not flat_input_path(main).lower().endswith(".inp"):
                     raise PathError("Select an .inp file")
                 with open_regular(root, f"{entry.path}/{main}"):
                     pass
@@ -155,7 +155,10 @@ def patch_job(db: Session, job: Job, actor: User, updates: dict) -> None:
         if key == "computer_id" and value is not None:
             validate_computer(db, value)
         if key == "main_input_path" and value is not None:
-            checked_path(value)
+            try:
+                flat_input_path(value)
+            except PathError as exc:
+                raise ApiError(422, "invalid_input", str(exc)) from exc
             if not value.lower().endswith(".inp") or value not in {entry.relative_path for entry, _ in entries(db, job.draft_manifest_id)}:
                 raise ApiError(422, "invalid_input", "Select an existing .inp file")
         setattr(job, key, value)

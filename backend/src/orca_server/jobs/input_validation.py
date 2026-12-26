@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from orca_server.api.errors import ApiError
 from orca_server.files.manifests import draft_files, entries
 from orca_server.files.metadata import InputManifest, JobRecord
-from orca_server.files.paths import PathError, open_regular, resolve_reference
+from orca_server.files.paths import PathError, flat_input_path, open_regular, resolve_reference
 from orca_server.files.storage import Storage
 from orca_server.models.jobs import Job
 from orca_server.jobs.dependencies import dependencies, validate_targets
@@ -23,8 +23,16 @@ MAX_INPUT_TEXT_BYTES = 4 * 1024 * 1024
 
 def validate_input(db: Session, storage: Storage, job: Job) -> None:
     available = {entry.relative_path: blob for entry, blob in entries(db, job.draft_manifest_id)}
+    items = dependencies(db, job.id)
+    try:
+        for path in available:
+            flat_input_path(path)
+        for item in items:
+            flat_input_path(item.canonical_target_path)
+    except PathError as exc:
+        raise ApiError(422, "invalid_input_path", str(exc)) from exc
     validate_targets(db, job)
-    declared_paths = set(available) | {item.canonical_target_path for item in dependencies(db, job.id)}
+    declared_paths = set(available) | {item.canonical_target_path for item in items}
     main = job.main_input_path
     if main is None or not main.lower().endswith(".inp") or main not in available:
         raise ApiError(422, "main_input_required", "Select a saved .inp file")

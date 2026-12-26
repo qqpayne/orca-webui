@@ -9,7 +9,7 @@ from test_draft_contract import authenticated, begin, chunk, create_draft
 from test_queue_contract import queued
 
 
-def draft_input(client, headers, content, path='stage/main.inp', *, legacy=False):
+def draft_input(client, headers, content, path='main.inp', *, legacy=False):
     job = create_draft(client, headers, legacy=legacy)
     transfer = begin(client, headers, job, path, content)
     chunk(client, headers, transfer, content, 0).raise_for_status()
@@ -26,10 +26,10 @@ def test_dependency_target_alias_cycle_and_ready_after_source_receipt(migrated, 
         headers = authenticated(client)
         one, two = client.get('/api/v1/computers').json()
         source = queued(client, headers, one['id'])
-        target = draft_input(client, headers, b'! SP\n* xyzfile 0 1 ../geometry.xyz\n')
+        target = draft_input(client, headers, b'! SP\n* xyzfile 0 1 geometry.xyz\n')
         base = f"/api/v1/jobs/{target['id']}"
-        item = {'source_job_id': source['id'], 'source_path': 'result.xyz', 'target_path': '../geometry.xyz'}
-        for path in ('../../escape.xyz', 'main.inp', '../stage'):
+        item = {'source_job_id': source['id'], 'source_path': 'result.xyz', 'target_path': 'geometry.xyz'}
+        for path in ('../../escape.xyz', 'main.inp', 'sub/geometry.xyz'):
             response = client.put(base + '/dependencies', headers=headers, json={'revision': target['revision'], 'items': [{**item, 'target_path': path}]})
             assert response.status_code == 422
         response = client.put(base + '/dependencies', headers=headers, json={'revision': target['revision'], 'items': [item]})

@@ -18,7 +18,7 @@ from orca_server.api.projects import project_tree
 from orca_server.db import lock_jobs
 from orca_server.auth.dependencies import browser_user
 from orca_server.files.manifests import draft_files, remove_draft_entry
-from orca_server.files.paths import PathError, input_path, open_regular
+from orca_server.files.paths import PathError, flat_input_path, input_path, open_regular
 from orca_server.files.storage import BLOCK_BYTES, Storage
 from orca_server.files.transfers import (
     abandon_draft, append_chunk, append_draft_upload, begin_draft_upload, begin_transfer, complete_draft,
@@ -167,7 +167,7 @@ def begin(job_id: UUID, data: TransferRequest, request: Request, response: Respo
         _, entry = tree_input(request, db, job_id)
         if entry:
             try:
-                relative = input_path(data.relative_path)
+                relative = flat_input_path(data.relative_path)
             except PathError as exc:
                 raise ApiError(422, "invalid_path", str(exc)) from exc
             upload, created = begin_draft_upload(storage(request).root, entry.path, entry.record, data.client_transfer_id,
@@ -176,6 +176,10 @@ def begin(job_id: UUID, data: TransferRequest, request: Request, response: Respo
             return tree_transfer_info(upload)
         job = get_job(db, job_id, lock=True)
         require_draft(job)
+        try:
+            flat_input_path(data.relative_path)
+        except PathError as exc:
+            raise ApiError(422, "invalid_path", str(exc)) from exc
         transfer, created = begin_transfer(
             db, "draft", job_id, data.client_transfer_id, data.relative_path,
             "input", data.size_bytes, data.sha256, data.revision,
@@ -281,7 +285,9 @@ def download_path(job_id: UUID, relative_path: str, request: Request, _user: Use
     with request.app.state.sessions.begin() as db:
         _, entry = tree_input(request, db, job_id)
         if entry:
-            if entry.record.manifest and relative_path not in {file.relative_path for file in entry.record.manifest.files}:
+            known = ({file.relative_path for file in entry.record.manifest.files} if entry.record.manifest
+                     else {file.relative_path for file in draft_files(storage(request).root, entry.path)})
+            if relative_path not in known:
                 raise ApiError(404, "entry_not_found", "File not found")
             return tree_file_response(storage(request).root, entry.path, relative_path)
         job = get_job(db, job_id)

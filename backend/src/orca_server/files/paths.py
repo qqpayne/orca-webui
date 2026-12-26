@@ -54,6 +54,16 @@ def input_path(path: str) -> str:
     return path
 
 
+def flat_input_path(path: str) -> str:
+    """A single input filename in the calculation root; folders are not input paths."""
+    name = canonical_path(path)
+    if "/" in name or name.casefold() == "attempts" or service_name(name):
+        raise PathError("Expected a single input filename")
+    if any(ord(character) < 32 or ord(character) == 127 for character in path):
+        raise PathError("Control characters are not allowed in input paths")
+    return name
+
+
 def resolve_reference(main_input_path: str, reference: str) -> str:
     parts = canonical_path(main_input_path).split("/")[:-1]
     _validate_spelling(reference)
