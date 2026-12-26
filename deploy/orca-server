@@ -131,7 +131,7 @@ def configure():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("setup", "status", "logs", "restart", "ca", "admin"))
+    parser.add_argument("command", choices=("setup", "status", "logs", "restart", "up", "down", "ca", "admin"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.arguments and args.command not in ("logs", "admin"):
@@ -147,6 +147,10 @@ def main():
             compose("logs", "--tail=100", *args.arguments)
         case "restart":
             compose("restart", "app", "proxy")
+        case "up":
+            compose("up", "-d", "--build", "--wait")
+        case "down":
+            compose("down")
         case "ca":
             compose("exec", "-T", "proxy", "cat", "/data/caddy/pki/authorities/local/root.crt")
         case "admin":
