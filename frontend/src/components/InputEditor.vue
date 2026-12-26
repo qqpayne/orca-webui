@@ -19,6 +19,7 @@ const info = ref<InputInfo | null>(null)
 const nodes = ref<Computer[]>([])
 const selectedComputer = ref<string | null>(props.job.computer_id)
 const selected = ref<FileEntry | null>(null)
+const textOpen = ref(false)
 const editorParent = ref<HTMLDivElement>()
 const error = ref('')
 const busy = ref(false)
@@ -54,14 +55,24 @@ function fileUrl(entry: FileEntry) {
 }
 async function open(entry: FileEntry) {
   if (dirty.value && !window.confirm('Несохранённые изменения будут потеряны. Продолжить?')) return
-  selected.value = entry; dirty.value = false
+  selected.value = entry; dirty.value = false; textOpen.value = false
   editor?.destroy(); editor = null
-  if (!entry.relative_path.toLowerCase().endsWith('.inp')) return
+  const isInp = entry.relative_path.toLowerCase().endsWith('.inp')
+  if (!isInp && entry.size_bytes > 4 * 1024 * 1024) return
   try {
     const response = await fetch(fileUrl(entry), { credentials: 'same-origin' })
     if (!response.ok) throw new Error('Не удалось открыть файл')
     if (entry.size_bytes > 4 * 1024 * 1024) throw new Error('Файл превышает допустимый размер текстового редактора')
-    const text = await response.text()
+    let text: string
+    if (isInp) {
+      text = await response.text()
+    } else {
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(await response.arrayBuffer())
+      } catch { return }
+      if (text.includes('\0')) return
+    }
+    textOpen.value = true
     await nextTick()
     if (!editorParent.value) return
     editor = new EditorView({ parent: editorParent.value, state: EditorState.create({
@@ -135,7 +146,7 @@ async function remove(entry: FileEntry) {
   await work(async () => {
     if (props.job.relative_path) await deleteInputFile(props.job.id, entry.relative_path, info.value!.revision)
     else await api(`/jobs/${props.job.id}/input/files/${entry.id}`, body('DELETE', { revision: info.value!.revision }))
-    if (selected.value?.id === entry.id) { editor?.destroy(); editor = null; selected.value = null; dirty.value = false }
+    if (selected.value?.id === entry.id) { editor?.destroy(); editor = null; selected.value = null; dirty.value = false; textOpen.value = false }
   })
 }
 async function renameEntry(entry: FileEntry) {
@@ -212,7 +223,7 @@ onBeforeUnmount(() => editor?.destroy())
             <strong>{{ selected.relative_path }}</strong>
             <Button v-if="draft && dirty" label="Сохранить изменения" size="small" :disabled="busy" @click="save" />
           </div>
-          <div v-if="selected.relative_path.toLowerCase().endsWith('.inp')" ref="editorParent" class="editor-host" />
+          <div v-if="textOpen" ref="editorParent" class="editor-host" />
           <div v-else class="muted">{{ bytesLabel(selected.size_bytes) }} · SHA-256 {{ selected.sha256 }}</div>
         </template>
         <div v-else class="muted">Выберите входной файл для просмотра.</div>
