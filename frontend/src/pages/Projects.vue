@@ -17,7 +17,9 @@ import { formatDateTime } from '../dateTime'
 import { projectJobRoute, projectPlace, projectRoute, type ProjectPlace } from '../router'
 import AttachmentDownload from '../components/AttachmentDownload.vue'
 import BreadcrumbHeading from '../components/BreadcrumbHeading.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProjectRowMenu from '../components/ProjectRowMenu.vue'
+import RenameDialog from '../components/RenameDialog.vue'
 import TreeDownload from '../components/TreeDownload.vue'
 
 const route = useRoute()
@@ -82,6 +84,11 @@ const canCreateProject = computed(() => !place.value.archived &&
   (!place.value.folder || actionFolder.value?.source === 'filesystem'))
 const canCreateJob = computed(() => !place.value.archived && actionFolder.value && !actionFolder.value.virtual)
 const editHeadings = { rename: 'Переименовать', archive: 'Архивировать?', delete: 'Удалить окончательно?' }
+const editConfirm = computed(() => {
+  if (editForm.value?.kind === 'archive') return { text: 'Всё содержимое будет перемещено в архив.', label: 'Архивировать' }
+  if (editForm.value?.kind === 'delete') return { text: 'Всё содержимое будет удалено без возможности восстановления.', label: 'Удалить окончательно' }
+  return null
+})
 const rowTypes = { project: 'Проект', job: 'Расчёт', file: 'Файл' }
 const rowIcons = { project: FolderClosed, job: FlaskConical, file: FileText }
 const pluralRules = new Intl.PluralRules('ru-RU')
@@ -189,10 +196,6 @@ function itemPath(item: FolderRow | JobRow) {
   if (item.relative_path) return item.relative_path
   const folder = page.value?.folder
   return folder ? `${folder.relative_path ?? folder.name}/${item.name}` : item.name
-}
-
-function displayItemPath(item: FolderRow | JobRow) {
-  return itemPath(item).replaceAll('/', ' / ')
 }
 
 function forgetCreated(item: FolderRow | JobRow) {
@@ -414,27 +417,13 @@ onBeforeUnmount(() => {
       <Button type="submit" label="Сохранить" :loading="busy" :disabled="!name.trim()" />
     </form>
   </Dialog>
-  <Dialog :visible="editForm !== null" @update:visible="visible => { if (!visible) editForm = null }"
-    :header="editForm ? editHeadings[editForm.kind] : undefined"
-    modal :closable="!busy" :close-on-escape="!busy" :style="{ width: 'min(92vw, 480px)' }">
-    <form v-if="editForm" class="field-form" @submit.prevent="saveEdit">
-      <p class="project-form-path">{{ displayItemPath(editForm.item) }}</p>
-      <template v-if="editForm.kind === 'rename'">
-        <label for="rename-name">Новое имя</label>
-        <InputText id="rename-name" v-model="name" required maxlength="256" autofocus />
-      </template>
-      <p v-else-if="editForm.kind === 'delete'">Всё содержимое будет удалено без возможности восстановления.</p>
-      <p v-else>Всё содержимое будет перемещено в архив.</p>
-      <p v-if="formError" role="alert" class="error-message">{{ formError }}</p>
-      <div class="project-actions">
-        <Button label="Отмена" severity="secondary" :disabled="busy" :autofocus="editForm.kind !== 'rename'" @click="editForm = null" />
-        <Button v-if="editForm.kind === 'rename'" type="submit" label="Сохранить" :loading="busy"
-          :disabled="!name.trim() || name.trim() === editForm.item.name" />
-        <Button v-else-if="editForm.kind === 'archive'" type="submit" label="Архивировать" :loading="busy" />
-        <Button v-else type="submit" label="Удалить окончательно" severity="danger" :loading="busy" />
-      </div>
-    </form>
-  </Dialog>
+  <RenameDialog v-model="name" :visible="editForm?.kind === 'rename'" :busy="busy" :error="formError"
+    :submit-disabled="!name.trim() || (editForm?.kind === 'rename' && name.trim() === editForm.item.name)"
+    @update:visible="visible => { if (!visible) editForm = null }" @submit="saveEdit" />
+  <ConfirmDialog :visible="editForm?.kind === 'delete' || editForm?.kind === 'archive'"
+    :header="editForm ? editHeadings[editForm.kind] : ''" :text="editConfirm?.text ?? ''"
+    :submit-label="editConfirm?.label ?? ''" :danger="editForm?.kind === 'delete'" :busy="busy" :error="formError"
+    @update:visible="visible => { if (!visible) editForm = null }" @submit="saveEdit" />
 </template>
 
 <style scoped>

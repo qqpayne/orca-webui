@@ -273,9 +273,7 @@ test.each(editableRows)('renames $item.name and keeps the dialog open on a name 
   const dialog = wrapper.get('[role="dialog"]')
   const input = dialog.get('#rename-name')
   expect(dialog.text()).toContain('Переименовать')
-  expect(dialog.get('label[for="rename-name"]').text()).toBe('Новое имя')
   expect((input.element as HTMLInputElement).value).toBe(item.name)
-  expect(dialog.get('.project-form-path').text()).toBe(path)
   expect(dialog.get('button[aria-label="Сохранить"]').attributes('disabled')).toBeDefined()
 
   await input.setValue('Occupied')
@@ -316,7 +314,6 @@ test.each(editableRows)('confirms archiving $item.name and shows errors in the d
 
   const dialog = await openArchive()
   expect(dialog.text()).toContain('Архивировать?')
-  expect(dialog.get('.project-form-path').text()).toBe(path)
   expect(fetchMock).toHaveBeenCalledTimes(1)
   await dialog.get('button[aria-label="Отмена"]').trigger('click')
   expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
@@ -353,7 +350,6 @@ test.each(editableRows)('confirms deleting $item.name with the same path format'
 
   const dialog = wrapper.get('[role="dialog"]')
   expect(dialog.text()).toContain('Удалить окончательно?')
-  expect(dialog.get('.project-form-path').text()).toBe(path)
   expect(fetchMock).toHaveBeenCalledTimes(1)
 
   await dialog.get('form').trigger('submit')

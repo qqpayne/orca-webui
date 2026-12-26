@@ -10,8 +10,10 @@ import { basicSetup } from 'codemirror'
 import { api, errorMessage } from '../api/client'
 import { body, bytesLabel, computers, deleteInputFile, getInput, inputFileUrl, inputPathUrl, moveInputFile, patchDraft, submitJob, type Computer, type FileEntry, type InputInfo, type Job, type Transfer } from '../api/jobs'
 import { abandonTransfer, transferFile } from '../composables/useFileTransfer'
+import ConfirmDialog from './ConfirmDialog.vue'
 import DependencyEditor from './DependencyEditor.vue'
 import ProjectRowMenu from './ProjectRowMenu.vue'
+import RenameDialog from './RenameDialog.vue'
 
 const props = defineProps<{ job: Job }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -29,6 +31,10 @@ const progress = ref('')
 const resume = ref<Transfer | null>(null)
 const resumeInput = ref<HTMLInputElement>()
 const uploadInput = ref<HTMLInputElement>()
+const renameTarget = ref<FileEntry | null>(null)
+const renameName = ref('')
+const deleteTarget = ref<FileEntry | null>(null)
+const dialogError = ref('')
 let editor: EditorView | null = null
 
 const current = computed(() => info.value?.main_input_path)
@@ -131,36 +137,57 @@ function rowActions(entry: FileEntry): MenuItem[] {
     actions.push({
       label: 'Переименовать',
       disabled: dirty.value && selected.value?.id === entry.id,
-      command: () => void renameEntry(entry),
+      command: () => openRename(entry),
     })
   }
-  actions.push({ label: 'Удалить', command: () => void remove(entry) })
+  actions.push({ label: 'Удалить', command: () => openDelete(entry) })
   return actions
 }
 async function setComputer() {
   if (!info.value) return
   await work(async () => { await patchDraft(props.job.id, info.value!.revision, { computer_id: selectedComputer.value }) })
 }
-async function remove(entry: FileEntry) {
-  if (!info.value || !confirm(`Удалить ${entry.relative_path} из черновика?`)) return
-  await work(async () => {
-    if (props.job.relative_path) await deleteInputFile(props.job.id, entry.relative_path, info.value!.revision)
-    else await api(`/jobs/${props.job.id}/input/files/${entry.id}`, body('DELETE', { revision: info.value!.revision }))
-    if (selected.value?.id === entry.id) { editor?.destroy(); editor = null; selected.value = null; dirty.value = false; textOpen.value = false }
-  })
+async function runDialogAction(action: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true; dialogError.value = ''
+  try { await action() }
+  catch (cause) { dialogError.value = cause instanceof Error ? cause.message : errorMessage(cause) }
+  finally {
+    try { await refresh() } catch (cause) { dialogError.value ||= errorMessage(cause) }
+    busy.value = false
+    emit('changed')
+  }
 }
-async function renameEntry(entry: FileEntry) {
-  if (!info.value || (dirty.value && selected.value?.id === entry.id)) return
-  const wasSelected = selected.value?.id === entry.id
-  const path = window.prompt('Новое имя файла в папке расчёта', entry.relative_path)?.trim()
+function openRename(entry: FileEntry) {
+  renameTarget.value = entry; renameName.value = entry.relative_path; dialogError.value = ''
+}
+async function saveRename() {
+  const entry = renameTarget.value
+  if (!entry || !info.value || busy.value || (dirty.value && selected.value?.id === entry.id)) return
+  const path = renameName.value.trim()
   if (!path || path === entry.relative_path) return
-  if (path.includes('/') || path.includes('\\')) { error.value = 'Допустимо только имя файла без папки.'; return }
-  await work(async () => {
+  if (path.includes('/') || path.includes('\\')) { dialogError.value = 'Допустимо только имя файла без папки.'; return }
+  const wasSelected = selected.value?.id === entry.id
+  await runDialogAction(async () => {
     await moveInputFile(props.job.id, entry.relative_path, path, info.value!.revision)
+    renameTarget.value = null
     await refresh()
     if (!wasSelected) return
     const moved = info.value?.uploaded_entries.find(item => item.relative_path === path)
     if (moved) await open(moved)
+  })
+}
+function openDelete(entry: FileEntry) {
+  deleteTarget.value = entry; dialogError.value = ''
+}
+async function saveDelete() {
+  const entry = deleteTarget.value
+  if (!entry || !info.value || busy.value) return
+  await runDialogAction(async () => {
+    if (props.job.relative_path) await deleteInputFile(props.job.id, entry.relative_path, info.value!.revision)
+    else await api(`/jobs/${props.job.id}/input/files/${entry.id}`, body('DELETE', { revision: info.value!.revision }))
+    if (selected.value?.id === entry.id) { editor?.destroy(); editor = null; selected.value = null; dirty.value = false; textOpen.value = false }
+    deleteTarget.value = null
   })
 }
 async function submit() {
@@ -253,6 +280,13 @@ onBeforeUnmount(() => editor?.destroy())
       </div>
       <Button label="Поставить в очередь" :disabled="busy || !current || !selectedNode || dirty || dependencyDirty || !!info.pending_transfers.length" @click="submit" />
     </div>
+    <RenameDialog v-model="renameName" :visible="renameTarget !== null" :busy="busy" :error="dialogError"
+      :submit-disabled="!renameName.trim() || renameName.trim() === renameTarget?.relative_path"
+      @update:visible="visible => { if (!visible) renameTarget = null }" @submit="saveRename" />
+    <ConfirmDialog :visible="deleteTarget !== null" header="Удалить файл?" danger
+      text="Файл будет удалён из черновика без возможности восстановления." submit-label="Удалить"
+      :busy="busy" :error="dialogError"
+      @update:visible="visible => { if (!visible) deleteTarget = null }" @submit="saveDelete" />
   </div>
 </template>
 
