@@ -1,5 +1,10 @@
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from uuid import uuid4
 
+from orca_server.api import attempts
+from orca_server.files.logs import confirmed_attempt_log
 from orca_server.monitoring.ingest import filesystem_progress
 from orca_server.monitoring.parser import OrcaParser
 
@@ -11,7 +16,8 @@ def stdout_log(root):
 
 
 def progress(root, size, cursor=0, *, final=False, limit=1000):
-    return filesystem_progress(root, "attempt", size, final, datetime.now(UTC), cursor, limit)
+    with confirmed_attempt_log(root, "attempt", "stdout", size) as (stream, end):
+        return filesystem_progress(root, stream, end, final, datetime.now(UTC), cursor, limit)
 
 
 def test_progress_parses_long_optts_history_once_and_reads_only_the_appended_lines(tmp_path, monkeypatch):
@@ -83,3 +89,32 @@ def test_progress_respects_committed_prefix_with_cached_partial_line_and_older_c
     log.rename(log.with_suffix(".old"))
     log.write_bytes(replacement)
     assert [sample["value"] for sample in progress(tmp_path, len(replacement))["samples"]] == [-99.0, -99.0]
+
+
+def test_attempt_progress_parses_the_open_log_after_releasing_the_tree_transaction(tmp_path, monkeypatch):
+    log = stdout_log(tmp_path)
+    committed = b"FINAL SINGLE POINT ENERGY -14.0\n"
+    log.write_bytes(committed + b"FINAL SINGLE POINT ENERGY -99.0\n")
+    attempt_id = uuid4()
+    record = SimpleNamespace(finalized_at=None, started_at=None, events=[], reserved_at=datetime.now(UTC))
+    entry = SimpleNamespace(id=attempt_id, path="attempt", record=record)
+
+    @contextmanager
+    def transaction():
+        yield object()
+        log.rename(log.with_suffix(".moved"))
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(sessions=SimpleNamespace(begin=transaction))))
+    monkeypatch.setattr(attempts, "tree_attempt", lambda *args: (None, entry))
+    monkeypatch.setattr(attempts, "tree_log", lambda *args: (len(committed), False))
+    monkeypatch.setattr(attempts, "tree_checks", lambda *args: [])
+    monkeypatch.setattr(attempts, "storage", lambda _: SimpleNamespace(root=tmp_path))
+    original_feed = OrcaParser.feed
+
+    def feed_after_move(parser, line):
+        assert not log.exists()
+        return original_feed(parser, line)
+
+    monkeypatch.setattr(OrcaParser, "feed", feed_after_move)
+    page = attempts.progress(attempt_id, request, after_cursor=0, limit=1000, _user=None)
+    assert [sample["value"] for sample in page["samples"]] == [-14.0]

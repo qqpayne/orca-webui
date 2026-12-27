@@ -203,17 +203,14 @@ def _read_progress(stream, end, final, after_cursor, limit, checkpoint):
     return batch[:limit], _ProgressCheckpoint(cursor, stream.tell(), parser, tuple(batch[limit:]), needs_seal)
 
 
-def filesystem_progress(root, attempt_path, committed, final, timestamp, after_cursor, limit):
-    from orca_server.files.logs import confirmed_attempt_log
-
+def filesystem_progress(attempt_id, stream, committed, final, timestamp, after_cursor, limit):
     samples = []
     parser = OrcaParser()
-    if committed:
-        with confirmed_attempt_log(root, attempt_path, "stdout", committed) as (stream, end):
-            identity = os.fstat(stream.fileno())
-            key = (root, attempt_path, identity.st_dev, identity.st_ino)
-            checkpoint = _progress_checkpoint(key, end, final, after_cursor)
-            batch, checkpoint = _read_progress(stream, end, final, after_cursor, limit, checkpoint)
+    if stream is not None:
+        identity = os.fstat(stream.fileno())
+        key = (attempt_id, identity.st_dev, identity.st_ino)
+        checkpoint = _progress_checkpoint(key, committed, final, after_cursor)
+        batch, checkpoint = _read_progress(stream, committed, final, after_cursor, limit, checkpoint)
         _remember_progress(key, checkpoint)
         parser = checkpoint.parser
         samples = [_sample_info(cursor, sample, timestamp) for cursor, sample in batch]
