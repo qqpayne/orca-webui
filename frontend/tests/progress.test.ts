@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { progressCharts } from '../src/composables/progressSeries'
-import type { Sample } from '../src/composables/useAttemptPolling'
+import type { AttemptTab, Sample } from '../src/composables/useAttemptPolling'
 
 function sample(cursor: number, kind: string, value: number, options: Partial<Sample> = {}): Sample {
   return { cursor, kind, value, stage: 'scf', iteration: null, point: null, unit: null, ...options }
@@ -34,7 +34,7 @@ test('late response from previous attempt is ignored after selection changes', a
   })
   vi.stubGlobal('fetch', fetchMock)
   try {
-    const component = mount(defineComponent({ setup() { const poll = useAttemptPolling(chosen); return () => h('div', poll.detail.value?.id ?? '') } }))
+    const component = mount(defineComponent({ setup() { const poll = useAttemptPolling(chosen, ref('summary')); return () => h('div', poll.detail.value?.id ?? '') } }))
     await flushPromises()
     chosen.value = 'new'
     await flushPromises()
@@ -45,4 +45,78 @@ test('late response from previous attempt is ignored after selection changes', a
     expect(component.text()).toBe('new')
     component.unmount()
   } finally { vi.unstubAllGlobals() }
+})
+
+test('loads progress only on its tab and resumes from the saved cursor without redrawing an idle chart', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const tab = ref<AttemptTab>('summary')
+  const requestedCursors: number[] = []
+  const fetchMock = vi.fn<typeof fetch>(async input => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/progress')) {
+      const cursor = Number(url.searchParams.get('after_cursor'))
+      requestedCursors.push(cursor)
+      return Response.json({ samples: cursor === 0 ? [sample(1, 'opt_energy', -10)] : [], next_cursor: 1 })
+    }
+    if (url.pathname.includes('/logs/')) {
+      return Response.json({ data_base64: '', next_offset: 0, committed_offset: 0, final: true })
+    }
+    return Response.json({ id: 'attempt' })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  let poll!: ReturnType<typeof useAttemptPolling>
+  const component = mount(defineComponent({
+    setup() { poll = useAttemptPolling(ref('attempt'), tab); return () => h('div') },
+  }))
+  try {
+    await flushPromises()
+    expect(requestedCursors).toEqual([])
+    tab.value = 'progress'
+    await flushPromises()
+    expect(requestedCursors).toEqual([0])
+    const points = poll.samples.value
+    expect(points).toHaveLength(1)
+
+    tab.value = 'output'
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(requestedCursors).toEqual([0])
+    tab.value = 'progress'
+    await flushPromises()
+    expect(requestedCursors).toEqual([0, 1])
+    expect(poll.samples.value).toBe(points)
+  } finally {
+    component.unmount()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('pages through a long finalized history without waiting for the next live poll', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const requestedCursors: number[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input => {
+    const url = new URL(String(input), 'http://localhost')
+    if (!url.pathname.endsWith('/progress')) return Response.json({ id: 'attempt' })
+    const cursor = Number(url.searchParams.get('after_cursor'))
+    requestedCursors.push(cursor)
+    const page = Array.from({ length: Math.min(1000, 6200 - cursor) },
+      (_, index) => sample(cursor + index + 1, 'opt_energy', -10))
+    return Response.json({ samples: page, next_cursor: cursor + page.length, final: true })
+  }))
+  let poll!: ReturnType<typeof useAttemptPolling>
+  const component = mount(defineComponent({
+    setup() { poll = useAttemptPolling(ref('attempt'), ref('progress')); return () => h('div') },
+  }))
+  try {
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(requestedCursors).toEqual([0, 1000, 2000, 3000, 4000, 5000, 6000])
+    expect(poll.samples.value.map(item => item.cursor)).toEqual(Array.from({ length: 6200 }, (_, index) => index + 1))
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(requestedCursors).toHaveLength(7)
+  } finally {
+    component.unmount()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
 })

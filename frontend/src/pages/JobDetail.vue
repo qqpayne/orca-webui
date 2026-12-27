@@ -47,16 +47,16 @@ const attemptId = computed(() => {
   const attempt = job.value?.attempts.find(item => item.id === (selectedAttempt.value ?? job.value?.latest_attempt_id))
   return attempt && (attempt.started_at || attempt.finalized_at) ? attempt.id : null
 })
-const { detail, files, progress, samples, samplesTruncated, stdout, stderr, error: pollError, lastUpdate } = useAttemptPolling(attemptId)
+const tabs = [{ id: 'summary', label: 'Summary' }, { id: 'input', label: 'Input' }, { id: 'progress', label: 'Progress' },
+  { id: 'output', label: 'Output' }, { id: 'files', label: 'Files' }] as const
+const tab = computed(() => attemptId.value ? tabs.find(item => item.id === route.query.tab)?.id ?? 'summary' : 'input')
+const { detail, files, progress, samples, samplesTruncated, stdout, stderr, error: pollError, lastUpdate } = useAttemptPolling(attemptId, tab)
 const attemptInputs = computed(() => {
   if (!files.value) return []
   const { prepared_input_entries, executed_input_entry } = files.value
   return executed_input_entry ? [...prepared_input_entries, executed_input_entry] : prepared_input_entries
 })
 const attemptResults = computed(() => files.value?.result_entries.filter(entry => entry.kind !== 'executed_input') ?? [])
-const tabs = [{ id: 'summary', label: 'Summary' }, { id: 'input', label: 'Input' }, { id: 'progress', label: 'Progress' },
-  { id: 'output', label: 'Output' }, { id: 'files', label: 'Files' }]
-const tab = computed(() => attemptId.value ? tabs.find(item => item.id === route.query.tab)?.id ?? 'summary' : 'input')
 let timer: ReturnType<typeof setTimeout> | undefined
 let stopped = false
 async function refresh() {
