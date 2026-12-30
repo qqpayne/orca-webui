@@ -37,7 +37,7 @@ async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
     if (url.endsWith('/files')) return Response.json({
       prepared_input_entries: [prepared], executed_input_entry: executed, result_entries: [executed, result],
     })
-    if (url.includes('/progress?')) return Response.json({ samples: [], next_cursor: 0 })
+    if (url.endsWith('/progress')) return Response.json({ tree: null, active_node_id: null, block: null, final: true })
     if (url.includes('/logs/')) return Response.json({ data_base64: '', next_offset: 0, committed_offset: 0, final: true })
     const attempt = job.attempts.find(item => url === `/api/v1/attempts/${item.id}`)
     return attempt ? Response.json({ ...attempt, checks: [] }) : new Response(null, { status: 404 })

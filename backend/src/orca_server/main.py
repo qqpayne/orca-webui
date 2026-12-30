@@ -24,7 +24,7 @@ from orca_server.files.volume import VolumeError, open_volume
 from orca_server.jobs.dispatch import recover_reservations
 from orca_server.jobs.queue import recover_submissions
 from orca_server.jobs.tree_agent import recover_receipts
-from orca_server.monitoring.ingest import recover_progress
+from orca_server.monitoring.log import ProgressReader
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
             app.state.engine = create_db_engine(app.state.settings)
             app.state.sessions = session_factory(app.state.engine)
             app.state.login_limiter = session.LoginLimiter()
+            app.state.progress = ProgressReader()
             storage = Storage(app.state.settings.server.file_root)
             app.state.volume_id = None
             app.state.storage_recovery_failures = 0
@@ -54,7 +55,6 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
                 app.state.volume_id = marker.id
                 app.state.storage_recovery_failures = reconcile_storage(app.state.sessions, storage)
                 if not app.state.storage_recovery_failures:
-                    recover_progress(app.state.sessions, storage)
                     collect_garbage(app.state.sessions, storage)
                     cleanup_abandoned(app.state.sessions, storage)
                     cleanup_trash(app.state.sessions, storage.root, marker.id)
@@ -67,7 +67,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
             raise RuntimeError("Server initialization failed") from None
         stop = asyncio.Event()
 
-        async def parse_pending():
+        async def clean_storage():
             while not stop.is_set():
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=5)
@@ -76,14 +76,13 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
                         continue
                     try:
                         await asyncio.to_thread(open_volume, storage.root, expected_id=app.state.volume_id)
-                        await asyncio.to_thread(recover_progress, app.state.sessions, storage)
                         await asyncio.to_thread(collect_garbage, app.state.sessions, storage)
                         await asyncio.to_thread(cleanup_abandoned, app.state.sessions, storage)
                         await asyncio.to_thread(cleanup_trash, app.state.sessions, storage.root, app.state.volume_id)
                     except (SQLAlchemyError, OSError, VolumeError):
-                        logger.warning("Deferred progress recovery failed")
+                        logger.warning("Deferred storage cleanup failed")
 
-        worker = asyncio.create_task(parse_pending())
+        worker = asyncio.create_task(clean_storage())
         try:
             yield
         finally:

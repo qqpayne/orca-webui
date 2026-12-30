@@ -1,37 +1,29 @@
-import { onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 import { api, errorMessage } from '../api/client'
 import type { Attempt, FileEntry } from '../api/jobs'
+import { getProgress, type Progress } from '../api/progress'
 
 export interface Check { key: string; required: boolean; status: string; evidence: { message?: string } | null }
 export interface AttemptDetail extends Attempt { checks: Check[]; elapsed_seconds: number | null; last_update: string }
-export interface Sample { cursor: number; kind: string; stage: string; iteration: number | null; point: number | null; value: number; unit: string | null }
 export interface AttemptFileInfo { prepared_input_entries: FileEntry[]; result_entries: FileEntry[]; executed_input_entry: FileEntry | null }
-export interface Progress {
-  samples: Sample[]; next_cursor: number; current_stage: string | null; iteration: number | null
-  elapsed_seconds: number | null; checks: Check[]; last_update: string; final: boolean
-  completed_points: number | null; total_points: number | null
-}
 
 export type AttemptTab = 'summary' | 'input' | 'progress' | 'output' | 'files'
 
-const pageSize = 1000
 const livePollDelay = 2000
-const sampleLimit = 50_000
 
 export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<AttemptTab>) {
   const detail = ref<AttemptDetail | null>(null)
   const files = ref<AttemptFileInfo | null>(null)
-  const progress = ref<Progress | null>(null)
-  const samples = shallowRef<Sample[]>([])
-  const samplesTruncated = ref(false)
+  const progress = shallowRef<Progress | null>(null)
+  const progressNode = ref<string | null>(null)
+  const loadedProgressNode = ref<string | null>()
+  const progressBlockLoading = computed(() => loadedProgressNode.value !== progressNode.value)
   const stdout = ref(''), stderr = ref('')
   const error = ref('')
   const lastUpdate = ref<Date | null>(null)
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let generation = 0
-  let cursor = 0
-  let progressComplete = false
   const offsets = { stdout: 0, stderr: 0 }
   let decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
 
@@ -41,48 +33,24 @@ export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<Attemp
     if (timer) clearTimeout(timer)
   }
 
-  watch([attemptId, tab], ([id, currentTab], previous) => {
+  watch([attemptId, tab, progressNode], ([id, currentTab, nodeId], previous) => {
     stop()
     if (id !== previous[0]) {
       detail.value = null; files.value = null; progress.value = null
-      samples.value = []; samplesTruncated.value = false; stdout.value = ''; stderr.value = ''; lastUpdate.value = null
-      cursor = 0
-      progressComplete = false
+      loadedProgressNode.value = undefined
+      stdout.value = ''; stderr.value = ''; lastUpdate.value = null
       offsets.stdout = 0; offsets.stderr = 0
       decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
-    }
-    error.value = ''
-    if (!id || (currentTab === 'progress' && progressComplete)) return
-    const current = generation
-    const base = `/attempts/${id}`
-
-    async function loadProgress(signal: AbortSignal): Promise<number | null> {
-      let nextCursor = cursor
-      const incoming: Sample[] = []
-      try {
-        for (let page = 0; page < 5; page++) {
-          const snapshot = await api<Progress>(base + `/progress?limit=${pageSize}&after_cursor=${nextCursor}`, { signal })
-          if (current !== generation) return null
-          progress.value = snapshot
-          incoming.push(...snapshot.samples.filter(sample => sample.cursor > nextCursor))
-          const hasMore = snapshot.samples.length === pageSize && snapshot.next_cursor > nextCursor
-          nextCursor = Math.max(nextCursor, snapshot.next_cursor)
-          if (!hasMore) {
-            progressComplete = snapshot.final
-            return progressComplete ? null : livePollDelay
-          }
-        }
-        // Yield to the UI between batches while the browser catches up.
-        return 0
-      } finally {
-        if (current === generation && incoming.length) {
-          const combined = [...samples.value, ...incoming]
-          samplesTruncated.value ||= combined.length > sampleLimit
-          samples.value = combined.slice(-sampleLimit)
-          cursor = nextCursor
-        }
+      if (nodeId !== null) {
+        progressNode.value = null
+        return
       }
     }
+    error.value = ''
+    if (!id || (currentTab === 'progress' && progress.value?.final && !progressBlockLoading.value)) return
+    const current = generation
+    const currentAttempt = id
+    const base = `/attempts/${id}`
 
     async function loadOutput(signal: AbortSignal) {
       for (const channel of ['stdout', 'stderr'] as const) {
@@ -115,9 +83,14 @@ export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<Attemp
             if (current === generation) files.value = info
             break
           }
-          case 'progress':
-            delay = await loadProgress(signal)
+          case 'progress': {
+            const snapshot = await getProgress(currentAttempt, nodeId, signal)
+            if (current !== generation) return
+            progress.value = snapshot
+            loadedProgressNode.value = nodeId
+            if (snapshot.final) delay = null
             break
+          }
           case 'output':
             await loadOutput(signal)
             break
@@ -131,5 +104,5 @@ export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<Attemp
     void load()
   }, { immediate: true })
   onBeforeUnmount(stop)
-  return { detail, files, progress, samples, samplesTruncated, stdout, stderr, error, lastUpdate }
+  return { detail, files, progress, progressNode, progressBlockLoading, stdout, stderr, error, lastUpdate }
 }

@@ -154,6 +154,14 @@ def test_full_attempt_and_inventory_replay(migrated, api_client, monkeypatch, fi
         files = client.get(f"/api/v1/attempts/{attempt_id}/files").json()
         executed_entry = files["executed_input_entry"]
         assert client.get(f"/api/v1/attempts/{attempt_id}/files/{executed_entry['id']}").content == executed
-        progress = client.get(f"/api/v1/attempts/{attempt_id}/progress").json()
-        assert any(sample["value"] == (-75.123456789 if outcome == "succeeded" else -74.9) for sample in progress["samples"])
-        assert client.get(f"/api/v1/attempts/{attempt_id}/progress?after_cursor={progress['next_cursor']}").json()["samples"] == []
+        progress_url = f"/api/v1/attempts/{attempt_id}/progress"
+        progress = client.get(progress_url).json()
+        assert progress["final"]
+        evaluation, = progress["tree"]["children"]
+        scf, = evaluation["children"]
+        assert progress["block"]["id"] == evaluation["id"]
+        assert progress["block"]["charts"] == []
+        energy = -75.123456789 if outcome == "succeeded" else -74.9
+        assert progress["block"]["facts"]["Энергия (Eh)"] == energy
+        block = client.get(progress_url, params={"node_id": scf["id"]}).json()["block"]
+        assert block["charts"][0]["series"][0]["data"][-1][1] == energy

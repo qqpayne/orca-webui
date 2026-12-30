@@ -70,7 +70,7 @@ Repeated stop/cancel accepted idempotently when the same operation already appli
 
 ## Attempts, files, output and progress
 
-AttemptSummary {id, number, job_id, computer_id, state, accepted_at, started_at, process_finished_at, finalized_at, orca_version, resources: {nprocs, memory_budget_mib, maxcore_mib}, technical_status, stop_pending}. ResultCheck {key, required, status, evidence, checked_at}. FileEntry {id, kind, relative_path, size_bytes, sha256, provenance?}; provenance {source_job_uuid, source_attempt_uuid, source_path, source_digest}. MetricSample {cursor, kind, stage, iteration?, point?, value, unit?, observed_at}.
+AttemptSummary {id, number, job_id, computer_id, state, accepted_at, started_at, process_finished_at, finalized_at, orca_version, resources: {nprocs, memory_budget_mib, maxcore_mib}, technical_status, stop_pending}. ResultCheck {key, required, status, evidence, checked_at}. FileEntry {id, kind, relative_path, size_bytes, sha256, provenance?}; provenance {source_job_uuid, source_attempt_uuid, source_path, source_digest}.
 
 | Method / path | Request | Success |
 | --- | --- | --- |
@@ -80,9 +80,13 @@ AttemptSummary {id, number, job_id, computer_id, state, accepted_at, started_at,
 | GET /attempts/{id}/files/{entry_id} | — | 200 streamed authorized file, Content-Length, X-File-SHA256 |
 | GET /attempts/{id}/files/{entry_id}/text | offset?, limit_bytes? | 200 {text, next_offset, eof, encoding}; bounded UTF-8 decoding with explicit replacement when invalid |
 | GET /attempts/{id}/logs/{channel} | offset?, limit_bytes? | 200 {data_base64, next_offset, committed_offset, final}; raw original bytes decoded incrementally for display, cursor advances by bytes |
-| GET /attempts/{id}/progress | after_cursor?, limit? | 200 {samples, next_cursor, current_stage?, iteration?, completed_points?, total_points?, elapsed_seconds, checks, last_update, final} |
+| GET /attempts/{id}/progress | node_id? | 200 {tree, active_node_id, block, elapsed_seconds, last_update, final} |
 
-Logs read only committed prefix. Client may request bounded tail by starting offset computed from committed size. For complete downloadable logs final entries are in result_manifest. Before finalization available committed files can be listed when safely published; UI labels partial/incomplete outcomes. For parse gaps display unavailable, percent only if total known. After lost parser context, resumed progress retains stage identity and existing sample IDs; no duplicate points. Display unknown-version/format diagnostics and required check not_run reason separately from technical completion, with failed Job and blocked dependents when an applicable required check cannot be confirmed. All attempt/file reads verify Job exists and entry belongs to the authorized scope, with common user permissions.
+Log reads use the committed prefix. Clients can request a bounded tail by starting at an offset computed from the committed size. The result manifest contains entries for complete downloadable logs. The UI labels partial files available before finalization.
+
+The progress tree mirrors the nodes, IDs and order from `orca-parse`. Each tree node contains `id`, `label`, `open` and `children`. The response includes facts, charts, checks and source line numbers for the selected block. Without a matching `node_id`, the response selects the current block or, if none is open, the latest stage. Progress updates use complete committed stdout lines until the log is sealed.
+
+All attempt and file reads verify job ownership of the entry and use the common user permissions.
 
 ## UI routes and interaction contract
 

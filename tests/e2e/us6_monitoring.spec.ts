@@ -35,6 +35,6 @@ test('live frequency chart and output update without reload', async ({ twoContex
   await page.getByRole('link', { name: 'Progress' }).click()
   await expect(page.getByRole('heading', { name: 'Колебательные частоты' })).toBeVisible()
   const progress = await (await page.request.get(`/api/v1/attempts/${completed.latest_attempt_id}/progress`)).json()
-  expect(progress.samples.some((sample: {kind: string; value: number}) => sample.kind === 'frequency' && sample.value === -250)).toBeTruthy()
-  expect(progress.total_points).toBeNull()
+  expect(progress.tree.children.map((node: {label: string}) => node.label)).toEqual(['Frequencies'])
+  expect(progress.block.charts[0].series[0].data).toContainEqual([0, -250])
 })

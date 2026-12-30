@@ -21,8 +21,8 @@ from orca_server.jobs.attempts import persist_tree_event
 from orca_server.jobs.dispatch import tree_assignment
 from orca_server.models.attempts import AttemptReceipt, Reservation
 from orca_server.monitoring.checks import result_checks
-from orca_server.monitoring.ingest import filesystem_samples
-from orca_server.monitoring.parser import OrcaParser
+from orca_server.monitoring.log import read_sealed_calculation
+from orca_server.monitoring.progress import final_metrics
 from orca_server.models.identity import Computer
 
 
@@ -382,12 +382,8 @@ def finalize(db, active: TreeAttempt, manifest_id: UUID, digest: str, terminal_s
     if len(main_input) > 4 * 1024 * 1024:
         raise ApiError(409, "input_changed", "Main input has changed")
     technical, checks = result_checks(attempt, logs["stdout"], logs["stderr"], main_input.decode("utf-8"))
-    last_metrics = {}
-    metric_names = {"final_energy", "neb_barrier", "scan_completed", "opt_rms_gradient", "opt_max_gradient"}
-    for sample in filesystem_samples(active.root, active.attempt.path, active.reservation.stdout_offset,
-                                     True, attempt.process_finished_at or utcnow(), OrcaParser()):
-        if sample["kind"] in metric_names:
-            last_metrics[sample["kind"]] = {key: sample[key] for key in ("kind", "value", "unit", "stage")}
+    with confirmed_attempt_log(active.root, active.attempt.path, "stdout", active.reservation.stdout_offset) as (stream, size):
+        metrics = final_metrics(read_sealed_calculation(stream, size))
     outcome = {"external_interruption": "interrupted", "user_stop": "cancelled"}.get(attempt.termination_reason)
     if outcome is None:
         outcome = "succeeded" if (technical == "succeeded" and not attempt.inventory_diagnostics
@@ -399,7 +395,7 @@ def finalize(db, active: TreeAttempt, manifest_id: UUID, digest: str, terminal_s
                "technical_status": technical, "checks": checks}
     receipt["receipt_digest"] = canonical_digest(receipt)
     saved = active.change(state=outcome, finalized_at=now, technical_status=technical,
-                          files=tuple(files), checks=tuple(checks), final_metrics=tuple(last_metrics.values()), receipt=receipt)
+                          files=tuple(files), checks=tuple(checks), final_metrics=metrics, receipt=receipt)
     return acknowledge_result(db, active, saved)
 
 

@@ -10,6 +10,7 @@ dependencies = [
     "psycopg[binary]>=3,<4",
     "alembic>=1.14,<2",
     "pwdlib[argon2]>=0.2,<1",
+    "orca-parse>=0.1.0,<0.2",
 ]
 
 [dependency-groups]

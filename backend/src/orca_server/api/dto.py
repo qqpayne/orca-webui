@@ -326,26 +326,48 @@ class TextPage(BaseModel):
     encoding: str
 
 
-class MetricSample(BaseModel):
-    cursor: int
-    kind: str
-    stage: str
-    iteration: int | None
-    point: int | None
-    value: float
-    unit: str | None
-    observed_at: datetime
+class ProgressNode(BaseModel):
+    id: str
+    label: str
+    open: bool
+    children: list["ProgressNode"]
+
+
+class ProgressSeries(BaseModel):
+    name: str
+    data: list[tuple[float, float]]
+
+
+class ProgressChart(BaseModel):
+    id: str
+    title: str
+    unit: str
+    x_label: str
+    bars: bool
+    series: list[ProgressSeries]
+
+
+class ProgressCheck(BaseModel):
+    code: str
+    status: Literal["pass", "fail", "unknown"]
+    message: str
+
+
+class ProgressBlock(BaseModel):
+    id: str
+    label: str
+    start_line: int
+    end_line: int | None
+    facts: dict[str, str | int | float]
+    charts: list[ProgressChart]
+    checks: list[ProgressCheck]
 
 
 class ProgressInfo(BaseModel):
-    samples: list[MetricSample]
-    next_cursor: int
-    current_stage: str | None
-    iteration: int | None
-    completed_points: int | None
-    total_points: int | None
+    tree: ProgressNode | None
+    active_node_id: str | None
+    block: ProgressBlock | None
     elapsed_seconds: float | None
-    checks: list[ResultCheck]
     last_update: datetime
     final: bool
 

@@ -50,7 +50,8 @@ const attemptId = computed(() => {
 const tabs = [{ id: 'summary', label: 'Summary' }, { id: 'input', label: 'Input' }, { id: 'progress', label: 'Progress' },
   { id: 'output', label: 'Output' }, { id: 'files', label: 'Files' }] as const
 const tab = computed(() => attemptId.value ? tabs.find(item => item.id === route.query.tab)?.id ?? 'summary' : 'input')
-const { detail, files, progress, samples, samplesTruncated, stdout, stderr, error: pollError, lastUpdate } = useAttemptPolling(attemptId, tab)
+const { detail, files, progress, progressNode, progressBlockLoading, stdout, stderr,
+  error: pollError, lastUpdate } = useAttemptPolling(attemptId, tab)
 const attemptInputs = computed(() => {
   if (!files.value) return []
   const { prepared_input_entries, executed_input_entry } = files.value
@@ -135,7 +136,8 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
     <AttemptFiles v-if="tab === 'input' && attemptId && attemptInputs.length" :key="`input-${attemptId}`"
       :attempt-id="attemptId" :entries="attemptInputs" heading="Входные файлы попытки" />
     <AttemptSummary v-else-if="tab === 'summary'" :job="job" :attempt="detail" />
-    <ProgressView v-else-if="tab === 'progress'" :progress="progress" :samples="samples" :truncated="samplesTruncated" />
+    <ProgressView v-else-if="tab === 'progress'" :key="attemptId ?? undefined" v-model:node-id="progressNode"
+      :progress="progress" :loading-block="progressBlockLoading" />
     <OutputView v-else-if="tab === 'output'" :stdout="stdout" :stderr="stderr" />
     <AttemptFiles v-else-if="tab === 'files' && attemptId" :key="`files-${attemptId}`"
       :attempt-id="attemptId" :entries="attemptResults" heading="Результаты" />

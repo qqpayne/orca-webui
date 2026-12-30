@@ -1,12 +1,18 @@
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+from orca_parse import Parser, read
+
 from orca_server.api import attempts
 from orca_server.files.logs import confirmed_attempt_log
-from orca_server.monitoring.ingest import filesystem_progress
-from orca_server.monitoring.parser import OrcaParser
+from orca_server.monitoring.log import ProgressReader
+from orca_server.monitoring.progress import calculation_progress
+
+
+FIXTURES = Path(__file__).resolve().parents[3] / "tests/fixtures/orca"
 
 
 def stdout_log(root):
@@ -15,86 +21,73 @@ def stdout_log(root):
     return log
 
 
-def progress(root, size, cursor=0, *, final=False, limit=1000):
-    with confirmed_attempt_log(root, "attempt", "stdout", size) as (stream, end):
-        return filesystem_progress(root, stream, end, final, datetime.now(UTC), cursor, limit)
+def test_progress_keeps_scf_curves_in_their_own_blocks():
+    calc = read(FIXTURES / "opt/two_cycles.out")
+    root = calculation_progress(calc, calc.id)
+    assert root["block"]["charts"] == []
+    opt, = root["tree"]["children"]
+    first_cycle, second_cycle = opt["children"]
+    assert [node["label"] for node in opt["children"]] == ["Cycle 1", "Cycle 2"]
+    first_scf, = first_cycle["children"]
+    second_scf, = second_cycle["children"]
+    assert first_scf["label"] == second_scf["label"] == "SCF"
+    assert first_scf["id"] != second_scf["id"]
+    for node, energy in [(first_scf, -74.8966506619457135), (second_scf, -74.9639761561221292)]:
+        block = calculation_progress(calc, node["id"])["block"]
+        assert block["id"] == node["id"]
+        assert block["charts"][0]["series"][0]["data"][0] == (1, energy)
+        assert len(block["charts"][0]["series"][0]["data"]) == 2
+        assert [check["code"] for check in block["checks"]] == ["scf.convergence"]
+
+    optimization = calculation_progress(calc, opt["id"])["block"]
+    assert optimization["charts"][0]["series"][0]["data"] == [(1, -74.958498349527), (2, -74.964570188389)]
+    assert all(not chart["id"].startswith("scf") for chart in optimization["charts"])
 
 
-def test_progress_parses_long_optts_history_once_and_reads_only_the_appended_lines(tmp_path, monkeypatch):
+def test_progress_resumes_at_complete_lines_and_respects_the_committed_prefix(tmp_path, monkeypatch):
     log = stdout_log(tmp_path)
-    stdout = b"Program Version 6.1.0\nTS OPTIMIZATION\n" + b"".join(
-        f"GEOMETRY OPTIMIZATION CYCLE {cycle}\nSCF ITERATIONS\n".encode()
-        + b"".join(f"{iteration} -75.001 -0.001 0.0002 0.0003\n".encode() for iteration in range(1, 19))
-        + b"SCF CONVERGED\nFINAL SINGLE POINT ENERGY -75.001\n"
-        + b"CARTESIAN GRADIENT AND GEOMETRY DETAILS\n" * 20
-        for cycle in range(1, 261)
-    )
-    log.write_bytes(stdout)
-    original_feed = OrcaParser.feed
-    parsed_lines = 0
+    data = (FIXTURES / "scf/converged.out").read_bytes().strip(b"\n")
+    prefix = data.index(b"-75.1234500000") + 3
+    log.write_bytes(data)
+    reader, attempt_id = ProgressReader(), uuid4()
+    original_feed = Parser.feed
+    parsed_lines = []
 
     def count_lines(parser, line):
-        nonlocal parsed_lines
-        parsed_lines += 1
+        parsed_lines.append(line)
         return original_feed(parser, line)
 
-    monkeypatch.setattr(OrcaParser, "feed", count_lines)
-    cursors = []
-    cursor = 0
-    while True:
-        page = progress(tmp_path, len(stdout), cursor, limit=999)
-        cursors.extend(sample["cursor"] for sample in page["samples"])
-        cursor = page["next_cursor"]
-        if len(page["samples"]) < 999:
-            break
+    monkeypatch.setattr(Parser, "feed", count_lines)
 
-    assert len(cursors) == 260 * (18 * 4 + 2)
-    assert cursors == sorted(set(cursors))
-    assert page["iteration"] == 260
-    assert parsed_lines == stdout.count(b"\n")
-    for _ in range(2):
-        assert progress(tmp_path, len(stdout), cursor)["samples"] == []
-        assert parsed_lines == stdout.count(b"\n")
+    def progress(size, sealed=False, node_id=None):
+        with confirmed_attempt_log(tmp_path, "attempt", "stdout", size) as (stream, end):
+            return reader.read(attempt_id, stream, end, sealed, node_id)
 
-    appended = b"GEOMETRY OPTIMIZATION CYCLE 261\nFINAL SINGLE POINT ENERGY -75.002\n"
-    with log.open("ab") as stream:
-        stream.write(appended)
-    page = progress(tmp_path, len(stdout) + len(appended), cursor)
-    assert [(sample["kind"], sample["value"]) for sample in page["samples"]] == [
-        ("opt_energy", -75.002), ("final_energy", -75.002),
-    ]
-    assert page["iteration"] == 261
-    assert parsed_lines == (stdout + appended).count(b"\n")
+    live = progress(prefix)
+    scf_id = live["active_node_id"]
+    assert live["block"]["charts"][0]["series"][0]["data"] == [(1, -75.0)]
+    assert len(parsed_lines) == data[:prefix].count(b"\n")
+    assert progress(prefix) == live
+    assert len(parsed_lines) == data[:prefix].count(b"\n")
+    after_append = progress(len(data), node_id=scf_id)
+    assert len(after_append["block"]["charts"][0]["series"][0]["data"]) == 3
+    assert len(parsed_lines) == data.count(b"\n")
+    assert after_append["tree"]["open"]
+    final = progress(len(data), sealed=True, node_id=scf_id)
+    assert not final["tree"]["open"]
+    assert parsed_lines[-1] == "****ORCA TERMINATED NORMALLY****"
+    assert progress(prefix) == live
+    assert progress(len(data), sealed=True, node_id=scf_id) == final
 
-
-def test_progress_respects_committed_prefix_with_cached_partial_line_and_older_cursors(tmp_path):
-    log = stdout_log(tmp_path)
-    first = b"TS OPTIMIZATION\nGEOMETRY OPTIMIZATION CYCLE 1\nFINAL SINGLE POINT ENERGY -14.0\n"
-    rest = b"GEOMETRY OPTIMIZATION CYCLE 2\nFINAL SINGLE POINT ENERGY -14.1"
-    log.write_bytes(first + rest)
-
-    page = progress(tmp_path, len(first), limit=1)
-    assert [sample["kind"] for sample in page["samples"]] == ["opt_energy"]
-    second = progress(tmp_path, len(first) + len(rest), page["next_cursor"])
-    assert [sample["kind"] for sample in second["samples"]] == ["final_energy"]
-    assert second["iteration"] == 2
-    sealed = progress(tmp_path, len(first) + len(rest), second["next_cursor"], final=True)
-    assert [sample["value"] for sample in sealed["samples"]] == [-14.1, -14.1]
-    assert progress(tmp_path, len(first) + len(rest), second["next_cursor"])["samples"] == []
-    older = progress(tmp_path, len(first))
-    assert [sample["value"] for sample in older["samples"]] == [-14.0, -14.0]
-    assert older["iteration"] == 1
-
-    replacement = b"TS OPTIMIZATION\nGEOMETRY OPTIMIZATION CYCLE 1\nFINAL SINGLE POINT ENERGY -99.0\n"
     log.rename(log.with_suffix(".old"))
-    log.write_bytes(replacement)
-    assert [sample["value"] for sample in progress(tmp_path, len(replacement))["samples"]] == [-99.0, -99.0]
+    log.write_bytes((FIXTURES / "scf/unconverged.out").read_bytes())
+    assert progress(log.stat().st_size, sealed=True)["block"]["facts"]["Энергия (Eh)"] == -74.9
 
 
 def test_attempt_progress_parses_the_open_log_after_releasing_the_tree_transaction(tmp_path, monkeypatch):
     log = stdout_log(tmp_path)
-    committed = b"FINAL SINGLE POINT ENERGY -14.0\n"
-    log.write_bytes(committed + b"FINAL SINGLE POINT ENERGY -99.0\n")
+    committed = (FIXTURES / "scf/converged.out").read_bytes()
+    log.write_bytes(committed + b"PROGRAM Version 9.9.9\n")
     attempt_id = uuid4()
     record = SimpleNamespace(finalized_at=None, started_at=None, events=[], reserved_at=datetime.now(UTC))
     entry = SimpleNamespace(id=attempt_id, path="attempt", record=record)
@@ -104,17 +97,17 @@ def test_attempt_progress_parses_the_open_log_after_releasing_the_tree_transacti
         yield object()
         log.rename(log.with_suffix(".moved"))
 
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(sessions=SimpleNamespace(begin=transaction))))
+    state = SimpleNamespace(sessions=SimpleNamespace(begin=transaction), progress=ProgressReader())
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
     monkeypatch.setattr(attempts, "tree_attempt", lambda *args: (None, entry))
-    monkeypatch.setattr(attempts, "tree_log", lambda *args: (len(committed), False))
-    monkeypatch.setattr(attempts, "tree_checks", lambda *args: [])
+    monkeypatch.setattr(attempts, "tree_log", lambda *args: (len(committed), True))
     monkeypatch.setattr(attempts, "storage", lambda _: SimpleNamespace(root=tmp_path))
-    original_feed = OrcaParser.feed
+    original_feed = Parser.feed
 
     def feed_after_move(parser, line):
         assert not log.exists()
         return original_feed(parser, line)
 
-    monkeypatch.setattr(OrcaParser, "feed", feed_after_move)
-    page = attempts.progress(attempt_id, request, after_cursor=0, limit=1000, _user=None)
-    assert [sample["value"] for sample in page["samples"]] == [-14.0]
+    monkeypatch.setattr(Parser, "feed", feed_after_move)
+    result = attempts.progress(attempt_id, request, _user=None)
+    assert result["block"]["facts"]["Энергия (Eh)"] == -75.123456789

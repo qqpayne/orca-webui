@@ -4,11 +4,11 @@ import { init, use, type ECharts } from 'echarts/core'
 import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import type { ChartGroup } from '../composables/progressSeries'
+import type { ProgressChartData } from '../api/progress'
 import { colors } from '../theme'
 
 use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
-const props = defineProps<{ group: ChartGroup }>()
+const props = defineProps<{ group: ProgressChartData }>()
 const chartHost = ref<HTMLDivElement>()
 const axisStyle = {
   axisLabel: { color: colors.text.muted },
@@ -26,7 +26,7 @@ function redraw() {
     tooltip: { trigger: 'axis', backgroundColor: colors.surface.base, borderColor: colors.border.base, textStyle: { color: colors.text.base } },
     legend: { type: 'scroll', top: 0, textStyle: { color: colors.text.secondary } },
     grid: { left: 80, right: 22, top: 48, bottom: 48 },
-    xAxis: { ...axisStyle, type: 'value', name: group.xLabel, nameLocation: 'middle', nameGap: 28 },
+    xAxis: { ...axisStyle, type: 'value', name: group.x_label, nameLocation: 'middle', nameGap: 28 },
     yAxis: { ...axisStyle, type: 'value', name: group.unit, scale: true },
     series: group.series.map(series => ({ name: series.name, type: group.bars ? 'bar' : 'line', symbolSize: 5,
       data: group.bars ? series.data.map(value => ({ value, itemStyle: { color: value[1] < 0 ? colors.danger.base : colors.accent.base } })) : series.data })),
@@ -45,6 +45,5 @@ onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose() })
 </script>
 <template>
   <h3>{{ group.title }}</h3>
-  <p v-if="!group.series.length" class="muted">Показатели пока недоступны.</p>
   <div ref="chartHost" class="chart" />
 </template>

@@ -1,6 +1,8 @@
 Program Version 6.1.0
+SCF HESSIAN
 VIBRATIONAL FREQUENCIES
- 0: -250.00 cm**-1
+ 0: -250.00 cm**-1 ***imaginary mode***
  1: 500.00 cm**-1
  2: 1200.00 cm**-1
+NORMAL MODES
 ORCA TERMINATED NORMALLY

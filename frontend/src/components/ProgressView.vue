@@ -1,35 +1,116 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import ProgressBar from 'primevue/progressbar'
-import type { Progress, Sample } from '../composables/useAttemptPolling'
-import { progressCharts } from '../composables/progressSeries'
+import { computed, ref, watch } from 'vue'
+import Button from 'primevue/button'
+import Tree, { type TreeExpandedKeys } from 'primevue/tree'
+import type { TreeNode } from 'primevue/treenode'
+import type { Progress, ProgressNode } from '../api/progress'
 import { formatRelative, useNow } from '../dateTime'
 import ProgressChart from './ProgressChart.vue'
-const props = defineProps<{ progress: Progress | null; samples: Sample[]; truncated?: boolean }>()
+
+const props = defineProps<{ progress: Progress | null; loadingBlock: boolean }>()
+const nodeId = defineModel<string | null>('nodeId', { required: true })
 const now = useNow()
-const charts = computed(() => progressCharts(props.samples))
-const percent = computed(() => props.progress?.total_points && props.progress.completed_points !== null
-  ? Math.min(100, Math.round(100 * props.progress.completed_points / props.progress.total_points)) : null)
+const expanded = ref<TreeExpandedKeys>({})
+const treeScroll = ref<HTMLElement>()
+const focusId = computed(() => props.loadingBlock ? nodeId.value : props.progress?.block?.id ?? null)
+const selection = computed(() => focusId.value ? { [focusId.value]: true } : {})
+const block = computed(() => props.loadingBlock ? null : props.progress?.block)
+
+function asTreeNode(node: ProgressNode): TreeNode {
+  return { key: node.id, label: node.label, children: node.children.map(asTreeNode) }
+}
+
+const tree = computed(() => props.progress?.tree ? [asTreeNode(props.progress.tree)] : [])
+
+function ancestorKeys(node: ProgressNode, id: string): string[] | null {
+  if (node.id === id) return []
+  for (const child of node.children) {
+    const ancestors = ancestorKeys(child, id)
+    if (ancestors) return [node.id, ...ancestors]
+  }
+  return null
+}
+
+watch(focusId, id => {
+  if (!id || !props.progress?.tree) return
+  const path = ancestorKeys(props.progress.tree, id)
+  if (path) expanded.value = { ...expanded.value, ...Object.fromEntries(path.map(key => [key, true])) }
+}, { immediate: true })
+
+watch(focusId, () => {
+  if (nodeId.value || !treeScroll.value) return
+  const pane = treeScroll.value
+  const selected = pane.querySelector('[aria-selected="true"] > .p-tree-node-content')
+  if (!selected) return
+  const bounds = pane.getBoundingClientRect(), row = selected.getBoundingClientRect()
+  if (row.bottom > bounds.bottom) pane.scrollTop += row.bottom - bounds.bottom
+  if (row.top < bounds.top) pane.scrollTop += row.top - bounds.top
+}, { flush: 'post' })
+
+const checkStatus = { pass: 'Пройдено', fail: 'Ошибка', unknown: 'Ожидание данных' }
 </script>
+
 <template>
   <section class="panel">
-    <h2>Прогресс</h2>
-    <dl class="details-grid">
-      <div><dt>Стадия</dt><dd>{{ progress?.current_stage ?? 'Ожидание данных' }}</dd></div>
-      <div><dt>Итерация</dt><dd>{{ progress?.iteration ?? '—' }}</dd></div>
-      <div><dt>Прошло</dt><dd>{{ progress?.elapsed_seconds == null ? '—' : Math.floor(progress.elapsed_seconds) + ' с' }}</dd></div>
-      <div v-if="progress?.completed_points !== null && progress?.completed_points !== undefined"><dt>Точки SCAN</dt><dd>{{ progress.completed_points }} / {{ progress.total_points ?? '—' }}</dd></div>
-      <div v-if="progress?.last_update"><dt>Данные получены</dt><dd>{{ formatRelative(progress.last_update, now) }}</dd></div>
-    </dl>
-    <ProgressBar v-if="percent !== null" :value="percent" />
-    <p v-if="truncated" class="muted">Показаны последние 50 000 показателей.</p>
-    <ProgressChart v-for="group in charts" :key="group.id" :group="group" />
-  </section>
-  <section v-if="progress?.checks.length" class="panel">
-    <h2>Проверки результата</h2>
-    <div v-for="check in progress.checks" :key="check.key" class="check-row">
-      <strong>{{ check.key }}</strong><span class="status" :data-state="check.status === 'fail' ? 'failed' : check.status === 'pass' ? 'succeeded' : ''">{{ check.status }}</span>
-      <span>{{ check.required ? 'Обязательная' : 'Информационная' }} · {{ check.evidence?.message }}</span>
+    <div class="progress-heading">
+      <h2>Прогресс</h2>
+      <div v-if="progress" class="muted">
+        <span v-if="progress.elapsed_seconds !== null">Прошло {{ Math.floor(progress.elapsed_seconds) }} с · </span>
+        Обновлено {{ formatRelative(progress.last_update, now) }}
+      </div>
+    </div>
+    <p v-if="!tree.length" class="muted">
+      {{ progress?.final ? 'В выводе ORCA нет распознанных блоков.' : 'Ожидание вывода ORCA.' }}
+    </p>
+    <div v-else class="progress-layout">
+      <div class="progress-navigation">
+        <div class="progress-tree-heading">
+          <h3>Дерево расчёта</h3>
+          <Button v-if="nodeId && !progress?.final" label="К текущему блоку" size="small" text
+            @click="nodeId = null" />
+        </div>
+        <div ref="treeScroll" class="progress-tree-scroll">
+          <Tree v-model:expanded-keys="expanded" :value="tree" :selection-keys="selection"
+            selection-mode="single" :meta-key-selection="false" aria-label="Дерево расчёта"
+            :pt="{ nodeToggleButton: { 'aria-label': 'Развернуть или свернуть' } }"
+            @node-select="nodeId = $event.key" @node-unselect="nodeId = $event.key">
+            <template #default="{ node }">
+              <span>{{ node.label }}</span>
+              <small v-if="node.key === progress?.active_node_id" class="muted"> · Текущий</small>
+            </template>
+          </Tree>
+        </div>
+      </div>
+      <div v-if="block" :key="block.id" class="progress-block">
+        <h3>{{ block.label }}</h3>
+        <p class="muted">Строки вывода {{ block.start_line }}{{ block.end_line ? '–' + block.end_line : ' и далее' }}</p>
+        <dl v-if="Object.keys(block.facts).length" class="details-grid">
+          <div v-for="(value, label) in block.facts" :key="label">
+            <dt>{{ label }}</dt><dd>{{ value }}</dd>
+          </div>
+        </dl>
+        <ProgressChart v-for="chart in block.charts" :key="chart.id" :group="chart" />
+        <div v-for="(check, index) in block.checks" :key="index" class="check-row">
+          <span>{{ check.message }}</span>
+          <span class="status" :data-state="check.status === 'fail' ? 'failed' : check.status === 'pass' ? 'succeeded' : ''">
+            {{ checkStatus[check.status] }}
+          </span>
+        </div>
+      </div>
+      <p v-else-if="loadingBlock" role="status" class="muted">Загрузка блока…</p>
     </div>
   </section>
 </template>
+
+<style scoped>
+.progress-heading, .progress-tree-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.progress-layout { display: grid; grid-template-columns: minmax(16rem, 23rem) minmax(0, 1fr); gap: 1.5rem; }
+.progress-navigation, .progress-block { min-width: 0; }
+.progress-tree-scroll { max-height: 65vh; overflow: auto; }
+.progress-tree-scroll :deep(.p-tree) { padding: 0; min-width: max-content; }
+.progress-block .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+@media (max-width: 760px) {
+  .progress-layout { grid-template-columns: minmax(0, 1fr); }
+  .progress-tree-scroll { max-height: 35vh; }
+}
+</style>

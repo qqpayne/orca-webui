@@ -1,11 +1,15 @@
                          Program Version 6.1.0
+                       * Single Point Calculation *
 ----------------
 SCF ITERATIONS
 ----------------
- ITER       Energy (Eh)           Delta-E
-    1      -75.0000000000        0.0000000000
-    2      -75.1234500000       -0.1234500000
-    3      -75.1234567890       -0.0000067890
+Iteration    Energy (Eh)           Delta-E    RMSDP     MaxDP     DIISErr   Damp  Time(sec)
+    1      -75.0000000000        0.0000000000  2.69e-02  6.72e-02  2.23e-01  0.700   0.0
+    2      -75.1234500000       -0.1234500000  1.55e-04  5.87e-04  1.64e-04  0.000   0.0
+    3      -75.1234567890       -0.0000067890  1.58e-06  2.31e-06  1.98e-07  0.000   0.0
                 *** SCF CONVERGED AFTER 3 CYCLES ***
+TOTAL SCF ENERGY
+Total Energy       :        -75.1234567890 Eh           -2044.21 eV
+Finished LeanSCF after   0.0 sec
 FINAL SINGLE POINT ENERGY     -75.1234567890
 ****ORCA TERMINATED NORMALLY****

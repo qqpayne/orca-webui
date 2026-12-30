@@ -52,7 +52,10 @@ test('create a calculation, upload nested input, edit and submit', async ({ twoC
     if (process.env.ORCA_TEST_AGENT === '1') {
       await expect(page.locator('.status').first()).toHaveText('Завершён', { timeout: 120_000 })
       await page.getByRole('link', { name: 'Progress' }).click()
-      await expect(page.getByRole('heading', { name: 'Сходимость SCF' })).toBeVisible()
+      const evaluation = page.getByRole('treeitem', { name: 'Evaluation', exact: true })
+      await evaluation.getByRole('button').click()
+      await page.getByRole('treeitem', { name: 'SCF', exact: true }).getByText('SCF', { exact: true }).click()
+      await expect(page.getByRole('heading', { name: 'Энергия SCF' })).toBeVisible()
       await expect(page.locator('.chart canvas').first()).toBeVisible()
       await page.getByRole('link', { name: 'Output' }).click()
       await expect(page.locator('pre')).toContainText('ORCA TERMINATED NORMALLY')

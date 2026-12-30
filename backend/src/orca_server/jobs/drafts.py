@@ -186,7 +186,7 @@ def project_info(db: Session, project: Project) -> dict:
 
 def job_info(db: Session, job: Job) -> dict:
     from orca_server.jobs.attempts import summary
-    from orca_server.monitoring.ingest import final_metrics
+    from orca_server.monitoring.summary import stored_final_metrics
     from orca_server.jobs.dependencies import dependencies, dependency_info, readiness
 
     project = get_project(db, job.project_id)
@@ -202,7 +202,7 @@ def job_info(db: Session, job: Job) -> dict:
         "latest_attempt_id": job.latest_attempt_id, "main_input_path": job.main_input_path,
         "draft_manifest_id": job.draft_manifest_id, "frozen_manifest_id": job.frozen_manifest_id,
         "prepared_manifest_id": job.prepared_manifest_id, "dependencies": [dependency_info(item) for item in dependencies(db, job.id)], "attempts": [summary(attempt) for attempt in attempts],
-        "final_metrics": final_metrics(db, latest) if latest else [],
+        "final_metrics": stored_final_metrics(db, latest) if latest else [],
         "termination_reason": latest.termination_reason if latest else None,
         "finalized_at": latest.finalized_at if latest else None,
         "started_at": latest.started_at if latest else None,

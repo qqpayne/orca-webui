@@ -1,122 +1,109 @@
-import { expect, test } from 'vitest'
-import { progressCharts } from '../src/composables/progressSeries'
-import type { AttemptTab, Sample } from '../src/composables/useAttemptPolling'
-
-function sample(cursor: number, kind: string, value: number, options: Partial<Sample> = {}): Sample {
-  return { cursor, kind, value, stage: 'scf', iteration: null, point: null, unit: null, ...options }
-}
-test('keeps repeated SCF stages distinct and plots real data', () => {
-  const charts = progressCharts([sample(1, 'scf_energy', -10, { iteration: 1 }), sample(2, 'scf_energy', -11, { stage: 'scf:2', iteration: 1 })])
-  expect(charts[0].series.map(series => series.data)).toEqual([[[1, -10]], [[1, -11]]])
-})
-test('uses measured scan coordinates and preserves negative frequencies', () => {
-  const charts = progressCharts([sample(1, 'scan_coordinate', 1.1, { point: 2 }), sample(2, 'scan_energy', -9, { point: 2 }),
-    sample(3, 'frequency', -250, { stage: 'frequency', iteration: 0 }), sample(4, 'frequency', 500, { stage: 'frequency', iteration: 1 })])
-  expect(charts.find(chart => chart.id === 'scan')?.series[0].data).toEqual([[1.1, -9]])
-  expect(charts.find(chart => chart.id === 'freq')?.series[0].data).toEqual([[0, -250], [1, 500]])
-})
-
-import { mount, flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import PrimeVue from 'primevue/config'
 import { defineComponent, h, ref } from 'vue'
-import { vi } from 'vitest'
-import { useAttemptPolling } from '../src/composables/useAttemptPolling'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { Progress, ProgressBlock } from '../src/api/progress'
+import ProgressView from '../src/components/ProgressView.vue'
+import { useAttemptPolling, type AttemptTab } from '../src/composables/useAttemptPolling'
 
-test('late response from previous attempt is ignored after selection changes', async () => {
-  const chosen = ref<string | null>('old')
-  let resolveOld!: (response: Response) => void
-  const oldResponse = new Promise<Response>(resolve => { resolveOld = resolve })
-  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith('/old')) return oldResponse
-    if (url.endsWith('/new')) return new Response(JSON.stringify({ id: 'new' }), { status: 200 })
-    if (url.endsWith('/files')) return new Response(JSON.stringify({ prepared_input_entries: [], result_entries: [], executed_input_entry: null }), { status: 200 })
-    if (url.includes('/progress?')) return new Response(JSON.stringify({ samples: [], next_cursor: 0, current_stage: null, iteration: null, total_points: null, completed_points: null }), { status: 200 })
-    return new Response(JSON.stringify({ data_base64: '', next_offset: 0, committed_offset: 0, final: true }), { status: 200 })
-  })
-  vi.stubGlobal('fetch', fetchMock)
-  try {
-    const component = mount(defineComponent({ setup() { const poll = useAttemptPolling(chosen, ref('summary')); return () => h('div', poll.detail.value?.id ?? '') } }))
-    await flushPromises()
-    chosen.value = 'new'
-    await flushPromises()
-    expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true)
-    expect(component.text()).toBe('new')
-    resolveOld(new Response(JSON.stringify({ id: 'old' }), { status: 200 }))
-    await flushPromises()
-    expect(component.text()).toBe('new')
-    component.unmount()
-  } finally { vi.unstubAllGlobals() }
+const first = { id: 'scf1', label: 'SCF 1', open: false, children: [] }
+const second = { id: 'scf2', label: 'SCF 2', open: true, children: [] }
+const tree = { id: 'root', label: 'Calculation', open: true, children: [first, second] }
+const block = (id: string, value: number): ProgressBlock => ({
+  id, label: id === first.id ? first.label : second.label, start_line: 2, end_line: null,
+  facts: {}, checks: [],
+  charts: [{
+    id: 'scf', title: 'Энергия SCF', unit: 'Eh', x_label: 'Итерация', bars: false,
+    series: [{ name: 'Энергия', data: [[1, value]] }],
+  }],
+})
+const snapshot = (selected = block(second.id, -11), final = false): Progress => ({
+  tree, active_node_id: final ? null : second.id, block: selected, final,
+  elapsed_seconds: 10, last_update: '2026-01-01T00:00:00Z',
 })
 
-test('loads progress only on its tab and resumes from the saved cursor without redrawing an idle chart', async () => {
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+test('renders only the selected block charts and hides stale charts while loading another block', async () => {
+  const wrapper = mount(ProgressView, {
+    props: { nodeId: null, progress: snapshot(), loadingBlock: false },
+    global: { plugins: [PrimeVue], stubs: { ProgressChart: {
+      props: ['group'],
+      template: '<div data-chart>{{ group.series[0].data[0][1] }}</div>',
+    } } },
+  })
+  expect(wrapper.findAll('[data-chart]').map(item => item.text())).toEqual(['-11'])
+  const row = wrapper.findAll('[role="treeitem"]').find(item => item.text() === first.label)
+  expect(row).toBeDefined()
+  await row!.get('.p-tree-node-content').trigger('click')
+  expect(wrapper.emitted('update:nodeId')?.[0]).toEqual([first.id])
+
+  await wrapper.setProps({ nodeId: first.id, loadingBlock: true })
+  expect(wrapper.findAll('[data-chart]')).toHaveLength(0)
+  await wrapper.setProps({ progress: snapshot(block(first.id, -10)), loadingBlock: false })
+  expect(wrapper.findAll('[data-chart]').map(item => item.text())).toEqual(['-10'])
+})
+
+test('loads progress only on its tab and requests selected blocks even after finalization', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const tab = ref<AttemptTab>('summary')
-  const requestedCursors: number[] = []
-  const fetchMock = vi.fn<typeof fetch>(async input => {
+  const requests: (string | null)[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/progress')) {
-      const cursor = Number(url.searchParams.get('after_cursor'))
-      requestedCursors.push(cursor)
-      return Response.json({ samples: cursor === 0 ? [sample(1, 'opt_energy', -10)] : [], next_cursor: 1 })
-    }
-    if (url.pathname.includes('/logs/')) {
-      return Response.json({ data_base64: '', next_offset: 0, committed_offset: 0, final: true })
+      const id = url.searchParams.get('node_id')
+      requests.push(id)
+      return Response.json(id === first.id ? snapshot(block(id, -10), true) : snapshot(undefined, true))
     }
     return Response.json({ id: 'attempt' })
+  }))
+  let poll!: ReturnType<typeof useAttemptPolling>
+  mount(defineComponent({ setup() {
+    poll = useAttemptPolling(ref('attempt'), tab)
+    return () => h('div')
+  } }))
+
+  await flushPromises()
+  expect(requests).toEqual([])
+  tab.value = 'progress'
+  await flushPromises()
+  expect(requests).toEqual([null])
+  expect(poll.progress.value?.block?.id).toBe(second.id)
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(requests).toEqual([null])
+  poll.progressNode.value = first.id
+  await flushPromises()
+  expect(requests).toEqual([null, first.id])
+  expect(poll.progress.value?.block?.id).toBe(first.id)
+})
+
+test('ignores late progress responses and resets the selected block when changing attempts', async () => {
+  const attempt = ref<string | null>('old')
+  let resolveOld!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { resolveOld = resolve })
+  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.includes('/old/progress?')) return pending
+    if (url.includes('/old/')) return Response.json(snapshot())
+    return Response.json(snapshot(block(second.id, -22), true))
   })
   vi.stubGlobal('fetch', fetchMock)
   let poll!: ReturnType<typeof useAttemptPolling>
-  const component = mount(defineComponent({
-    setup() { poll = useAttemptPolling(ref('attempt'), tab); return () => h('div') },
-  }))
-  try {
-    await flushPromises()
-    expect(requestedCursors).toEqual([])
-    tab.value = 'progress'
-    await flushPromises()
-    expect(requestedCursors).toEqual([0])
-    const points = poll.samples.value
-    expect(points).toHaveLength(1)
-
-    tab.value = 'output'
-    await vi.advanceTimersByTimeAsync(6000)
-    expect(requestedCursors).toEqual([0])
-    tab.value = 'progress'
-    await flushPromises()
-    expect(requestedCursors).toEqual([0, 1])
-    expect(poll.samples.value).toBe(points)
-  } finally {
-    component.unmount()
-    vi.useRealTimers()
-    vi.unstubAllGlobals()
-  }
-})
-
-test('pages through a long finalized history without waiting for the next live poll', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const requestedCursors: number[] = []
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input => {
-    const url = new URL(String(input), 'http://localhost')
-    if (!url.pathname.endsWith('/progress')) return Response.json({ id: 'attempt' })
-    const cursor = Number(url.searchParams.get('after_cursor'))
-    requestedCursors.push(cursor)
-    const page = Array.from({ length: Math.min(1000, 6200 - cursor) },
-      (_, index) => sample(cursor + index + 1, 'opt_energy', -10))
-    return Response.json({ samples: page, next_cursor: cursor + page.length, final: true })
-  }))
-  let poll!: ReturnType<typeof useAttemptPolling>
-  const component = mount(defineComponent({
-    setup() { poll = useAttemptPolling(ref('attempt'), ref('progress')); return () => h('div') },
-  }))
-  try {
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(requestedCursors).toEqual([0, 1000, 2000, 3000, 4000, 5000, 6000])
-    expect(poll.samples.value.map(item => item.cursor)).toEqual(Array.from({ length: 6200 }, (_, index) => index + 1))
-    await vi.advanceTimersByTimeAsync(4000)
-    expect(requestedCursors).toHaveLength(7)
-  } finally {
-    component.unmount()
-    vi.useRealTimers()
-    vi.unstubAllGlobals()
-  }
+  mount(defineComponent({ setup() {
+    poll = useAttemptPolling(attempt, ref('progress'))
+    return () => h('div')
+  } }))
+  await flushPromises()
+  poll.progressNode.value = first.id
+  await flushPromises()
+  attempt.value = 'new'
+  await flushPromises()
+  expect(fetchMock.mock.calls[1]?.[1].signal?.aborted).toBe(true)
+  expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/v1/attempts/new/progress')
+  expect(poll.progressNode.value).toBeNull()
+  resolveOld(Response.json(snapshot(block(first.id, -10))))
+  await flushPromises()
+  expect(poll.progress.value?.block?.charts[0].series[0].data).toEqual([[1, -22]])
 })

@@ -23,9 +23,9 @@ from orca_server.jobs.drafts import get_job
 from orca_server.models.attempts import Attempt, Reservation
 from orca_server.models.identity import User
 from orca_server.models.jobs import ManifestEntry, Job
-from orca_server.models.monitoring import MetricSample, ResultCheck
+from orca_server.models.monitoring import ResultCheck
 from orca_server.models.storage import FileBlob
-from orca_server.monitoring.ingest import filesystem_progress, parse_progress, final_metrics
+from orca_server.monitoring.summary import stored_final_metrics
 from orca_server.monitoring.checks import classify_input
 
 router = APIRouter(tags=["attempts"])
@@ -172,7 +172,7 @@ def detail(attempt_id: UUID, request: Request, _user: User = Depends(browser_use
         return {**summary(attempt), "checks": current_checks(db, attempt, storage(request)),
                 "provenance": [entry_info(entry, blob) for entry, blob in entries(db, attempt.prepared_manifest_id) if entry.source_job_uuid],
                 "elapsed_seconds": elapsed(attempt), "last_update": attempt.process_finished_at or attempt.started_at or attempt.reserved_at,
-                "final_metrics": final_metrics(db, attempt)}
+                "final_metrics": stored_final_metrics(db, attempt)}
 
 
 @router.get("/attempts/{attempt_id}/files", response_model=dto.AttemptFiles, response_model_exclude_unset=True)
@@ -261,45 +261,32 @@ def log_page(attempt_id: UUID, channel: str, request: Request, offset: int = Que
                 "committed_offset": log.committed_offset, "final": log.final_blob_id is not None}
 
 
-@router.get("/attempts/{attempt_id}/progress", response_model=dto.ProgressInfo, response_model_exclude_unset=True)
-def progress(attempt_id: UUID, request: Request, after_cursor: int = Query(0, ge=0),
-             limit: int = Query(200, ge=1, le=1000), _user: User = Depends(browser_user)):
+@router.get("/attempts/{attempt_id}/progress", response_model=dto.ProgressInfo)
+def progress(attempt_id: UUID, request: Request, node_id: str | None = None,
+             _user: User = Depends(browser_user)):
     with ExitStack() as opened:
+        stream = None
         with request.app.state.sessions.begin() as db:
             pair = tree_attempt(db, request, attempt_id)
-            if pair is None:
-                return legacy_progress(db, attempt_id, storage(request), after_cursor, limit)
-            job, entry = pair
-            record = entry.record
-            updated = record.finalized_at or (record.events[-1].at if record.events else record.reserved_at)
-            size, sealed = tree_log(db, entry, "stdout")
-            stream = None
-            if size:
-                stream, size = opened.enter_context(confirmed_attempt_log(storage(request).root, entry.path, "stdout", size))
-            result_checks = tree_checks(request, job, entry)
+            files = storage(request)
+            if pair:
+                _, entry = pair
+                record = entry.record
+                updated = record.finalized_at or (record.events[-1].at if record.events else record.reserved_at)
+                size, sealed = tree_log(db, entry, "stdout")
+                if size:
+                    stream, size = opened.enter_context(confirmed_attempt_log(files.root, entry.path, "stdout", size))
+            else:
+                record = get_attempt(db, attempt_id)
+                log = get_log(db, attempt_id, "stdout", lock=True)
+                updated, size, sealed = log.updated_at, log.committed_offset, log.final_blob_id is not None
+                if size:
+                    object_id = log_object_id(attempt_id, "stdout")
+                    path = files.blob_path(object_id)
+                    if not path.exists():
+                        path = files.part_path(object_id)
+                    stream = opened.enter_context(path.open("rb"))
         # The open descriptor pins the confirmed prefix across project moves or deletion.
-        return {**filesystem_progress(attempt_id, stream, size, sealed, updated, after_cursor, limit),
-                "elapsed_seconds": elapsed(record), "checks": result_checks,
+        return {**request.app.state.progress.read(attempt_id, stream, size, sealed, node_id),
+                "elapsed_seconds": elapsed(record),
                 "last_update": updated, "final": record.finalized_at is not None}
-
-
-def legacy_progress(db, attempt_id, files, after_cursor, limit):
-    attempt = get_attempt(db, attempt_id)
-    log = get_log(db, attempt.id, "stdout", lock=True)
-    path = files.blob_path(log_object_id(attempt.id, "stdout"))
-    if not path.exists():
-        path = files.part_path(log_object_id(attempt.id, "stdout"))
-    parser = parse_progress(db, log, path)
-    db.flush()
-    rows = db.scalars(select(MetricSample).where(MetricSample.attempt_id == attempt.id, MetricSample.id > after_cursor)
-                      .order_by(MetricSample.id).limit(limit)).all()
-    latest = db.scalar(select(MetricSample).where(MetricSample.attempt_id == attempt.id).order_by(MetricSample.id.desc()).limit(1))
-    return {"samples": [{"cursor": row.id, **{field: getattr(row, field) for field in (
-        "kind", "stage", "iteration", "point", "value", "unit", "observed_at",
-    )}} for row in rows], "next_cursor": rows[-1].id if rows else after_cursor,
-        "current_stage": parser.stage if parser.stage != 'unknown' else (latest.stage if latest else None),
-        "iteration": parser.iteration or (latest.iteration if latest else None),
-        "completed_points": parser.completed_points if parser.total_points or parser.completed_points else None,
-        "total_points": parser.total_points,
-        "elapsed_seconds": elapsed(attempt), "checks": current_checks(db, attempt, files),
-        "last_update": log.updated_at, "final": attempt.finalized_at is not None}

@@ -21,7 +21,6 @@ from orca_server.models.attempts import Reservation
 from orca_server.models.identity import Computer
 from orca_server.models.jobs import Job, Manifest, ManifestEntry
 from orca_server.models.storage import FileBlob
-from orca_server.monitoring.ingest import parse_progress
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
@@ -236,18 +235,7 @@ async def log_chunk(attempt_id: UUID, channel: str, request: Request, computer: 
             committed = append_log(storage(request), stream, offset, data, digest)
             return {"committed_offset": committed}
 
-    result = await run_in_threadpool(write)
-    # Parse after committing the durable cursor. A parser failure cannot undo that cursor.
-    def parse():
-        with request.app.state.sessions.begin() as db:
-            if db.get(Reservation, attempt_id) is not None:
-                return
-            stream = get_log(db, attempt_id, channel, lock=True)
-            files = storage(request)
-            path = files.blob_path(log_object_id(attempt_id, channel)) if stream.final_blob_id else files.part_path(log_object_id(attempt_id, channel))
-            parse_progress(db, stream, path)
-    await run_in_threadpool(parse)
-    return result
+    return await run_in_threadpool(write)
 
 
 @router.post("/attempts/{attempt_id}/logs/{channel}/seal", response_model=dto.LogSeal, response_model_exclude_unset=True)
@@ -261,7 +249,6 @@ def log_seal(attempt_id: UUID, channel: str, data: FileMetadata, request: Reques
             raise ApiError(409, "invalid_attempt_state", "Logs can be sealed only after process completion")
         stream = get_log(db, attempt_id, channel, lock=True)
         blob = seal_log(db, storage(request), stream, data.size_bytes, data.sha256)
-        parse_progress(db, stream, storage(request).blob_path(blob.id))
         return {"file_entry_id": log_object_id(attempt_id, channel), "size_bytes": blob.size_bytes, "sha256": blob.sha256, "sealed": True}
 
 
