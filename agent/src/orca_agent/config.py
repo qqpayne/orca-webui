@@ -1,7 +1,6 @@
 """Local agent configuration. The on-disk token is readable by its owner only."""
 
 from dataclasses import dataclass, field
-from getpass import getpass
 import json
 import os
 from pathlib import Path
@@ -112,5 +111,5 @@ def prompt_config(url: str, token: str, old: Config | None = None, ca_file: Path
 def configure(path: Path, ca_file: Path | None = None):
     old = load_config(path) if path.exists() else None
     url = input("Server HTTPS URL: ").strip()
-    token = getpass("Computer token: ")
+    token = input("Computer token: ")
     save_config(path, prompt_config(url, token, old, ca_file))

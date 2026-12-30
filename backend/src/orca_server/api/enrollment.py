@@ -5,7 +5,7 @@ import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, select
 
 from orca_server.api.errors import ApiError
@@ -16,6 +16,10 @@ from orca_server.jobs.audit import audit
 from orca_server.models.identity import AgentEnrollment, Computer, User
 
 router = APIRouter(tags=["agent enrollment"])
+
+# 8 chars from a 32-symbol alphabet (no I, L, O, U) = 40 bits.
+_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+_CODE_LENGTH = 8
 
 
 class IssueEnrollment(BaseModel):
@@ -28,9 +32,16 @@ class EnrollmentCode(BaseModel):
 
 
 class RedeemEnrollment(BaseModel):
-    code: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+    code: str = Field(pattern=r"^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8}$")
     installation_id: UUID
     token_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def normalize_code(cls, value: object) -> object:
+        if isinstance(value, str):
+            return "".join(value.split()).upper()
+        return value
 
 
 class EnrolledComputer(BaseModel):
@@ -41,7 +52,7 @@ class EnrolledComputer(BaseModel):
 def issue(data: IssueEnrollment, request: Request, response: Response, user: User = Depends(browser_user)):
     if not request.app.state.settings.can_enroll_agents(user.username):
         raise ApiError(403, "enrollment_forbidden", "Agent enrollment permission required")
-    code = secrets.token_urlsafe(24)
+    code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LENGTH))
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
         now = utcnow()

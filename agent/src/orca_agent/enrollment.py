@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 import fcntl
-from getpass import getpass
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -39,7 +38,7 @@ def enroll(path: Path, ca_file: Path | None = None):
                 raise EnrollmentError("Existing agent journal found. Restore its configuration before continuing")
             save_config(pending, config)
         version = detect_version(config)
-        code = getpass("One-time code from Computers: ").strip()
+        code = "".join(input("One-time code from Computers: ").split()).upper()
         payload = {
             "code": code,
             "installation_id": str(config.installation_id),

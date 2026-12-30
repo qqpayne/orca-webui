@@ -31,8 +31,10 @@ def test_retry_after_lost_enrollment_response(tmp_path, monkeypatch):
         assert json.loads(request.content)["ready_for_assignment"] is False
         return httpx.Response(200, json={"computer_id": computer_id})
 
-    monkeypatch.setattr("builtins.input", lambda _: "https://orca.test")
-    monkeypatch.setattr(enrollment, "getpass", lambda _: "pair-code")
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda prompt="": "pair-code" if "One-time code" in prompt else "https://orca.test",
+    )
     monkeypatch.setattr(enrollment, "prompt_config", lambda *args, **kwargs: candidate)
     monkeypatch.setattr(enrollment, "detect_version", lambda _: "6.1.1")
     monkeypatch.setattr(protocol, "boot_id", lambda: str(uuid4()))
