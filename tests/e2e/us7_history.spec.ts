@@ -33,8 +33,8 @@ test('shared terminal history archive and confirmed delete', async ({ twoContext
     await bob.goto(`/projects?folder=${project.id}`)
     await bob.getByRole('link', { name: title, exact: true }).click()
     await expect(bob.getByRole('heading', { name: title })).toBeVisible()
-    await expect(bob.getByRole('link', { name: 'Input', exact: true })).toBeEnabled()
-    for (const tab of ['Summary', 'Progress', 'Output', 'Files']) {
+    await expect(bob.getByRole('link', { name: 'Вход', exact: true })).toBeEnabled()
+    for (const tab of ['Сводка', 'Результаты', 'Выход', 'Файлы']) {
       await expect(bob.getByRole('link', { name: tab, exact: true })).toBeDisabled()
     }
     await bob.getByRole('navigation', { name: 'Путь расчёта' }).getByRole('link', { name: project.name }).click()

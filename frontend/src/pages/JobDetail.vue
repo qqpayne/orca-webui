@@ -47,8 +47,8 @@ const attemptId = computed(() => {
   const attempt = job.value?.attempts.find(item => item.id === (selectedAttempt.value ?? job.value?.latest_attempt_id))
   return attempt && (attempt.started_at || attempt.finalized_at) ? attempt.id : null
 })
-const tabs = [{ id: 'summary', label: 'Summary' }, { id: 'input', label: 'Input' }, { id: 'progress', label: 'Progress' },
-  { id: 'output', label: 'Output' }, { id: 'files', label: 'Files' }] as const
+const tabs = [{ id: 'summary', label: 'Сводка' }, { id: 'input', label: 'Вход' }, { id: 'output', label: 'Выход' },
+  { id: 'progress', label: 'Результаты' }, { id: 'files', label: 'Файлы' }] as const
 const tab = computed(() => attemptId.value ? tabs.find(item => item.id === route.query.tab)?.id ?? 'summary' : 'input')
 const { detail, files, progress, progressNode, progressBlockLoading, stdout, stderr,
   error: pollError, lastUpdate } = useAttemptPolling(attemptId, tab)

@@ -62,11 +62,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('shows Input for a direct Files link until the attempt starts and keeps queued cancellation available', async () => {
+test('shows Вход for a direct Файлы link until the attempt starts and keeps queued cancellation available', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { job, router, wrapper, fetchMock } = await mountJob('?tab=files')
-  expect(wrapper.get('.tabs .selected').text()).toBe('Input')
-  expect(wrapper.get('nav [aria-disabled="true"]:last-child').text()).toBe('Files')
+  expect(wrapper.get('.tabs .selected').text()).toBe('Вход')
+  expect(wrapper.get('nav [aria-disabled="true"]:last-child').text()).toBe('Файлы')
   expect(wrapper.text()).toContain('Зависимости')
   expect(wrapper.text()).toContain('Входные файлы')
 
@@ -88,7 +88,7 @@ test('shows Input for a direct Files link until the attempt starts and keeps que
   job.attempts = [{ ...currentAttempt, state: 'running', started_at: date }]
   await vi.advanceTimersByTimeAsync(5000)
   await flushPromises()
-  expect(wrapper.get('.tabs .selected').text()).toBe('Files')
+  expect(wrapper.get('.tabs .selected').text()).toBe('Файлы')
   expect(wrapper.text()).toContain('job.xyz')
   expect(wrapper.text()).not.toContain('Исполненный .inp')
   expect(wrapper.text()).not.toContain('Зависимости')
@@ -106,7 +106,7 @@ test('a finalized attempt with a launch failure keeps its diagnostics accessible
   const { wrapper } = await mountJob('?tab=output&attempt=failed', {
     state: 'preparing', latest_attempt_id: currentAttempt.id, attempts: [failed, currentAttempt],
   })
-  expect(wrapper.get('.tabs .selected').text()).toBe('Output')
+  expect(wrapper.get('.tabs .selected').text()).toBe('Выход')
   expect(wrapper.findAll('nav [aria-disabled="true"]')).toHaveLength(0)
   expect(wrapper.text()).not.toContain('Зависимости')
 })

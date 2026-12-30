@@ -54,7 +54,7 @@ const checkStatus = { pass: 'Пройдено', fail: 'Ошибка', unknown: '
 <template>
   <section class="panel">
     <div class="progress-heading">
-      <h2>Прогресс</h2>
+      <h2>Результаты</h2>
       <div v-if="progress" class="muted">
         <span v-if="progress.elapsed_seconds !== null">Прошло {{ formatDuration(progress.elapsed_seconds) }} · </span>
         Обновлено {{ formatRelative(progress.last_update, now) }}
