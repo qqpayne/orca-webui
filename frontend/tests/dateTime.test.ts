@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { defineComponent, h, type Ref } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
-import { formatDateTime, formatRelative, formatTime, useNow } from '../src/dateTime'
+import { formatDateTime, formatDuration, formatRelative, formatTime, useNow } from '../src/dateTime'
 
 test('formats an API timestamp in the local time zone with a day-first date and 24-hour time', () => {
   const localDate = new Date(2026, 1, 3, 18, 7, 9)
@@ -25,6 +25,20 @@ test('displays a dash for missing or invalid timestamps', () => {
 
 const relativeNow = new Date(2026, 1, 3, 18, 7, 9)
 const shifted = (seconds: number) => new Date(relativeNow.getTime() + seconds * 1000).toISOString()
+
+test.each([
+  [0, '0 секунд'],
+  [59.9, '59 секунд'],
+  [60, '1 минута'],
+  [3599, '59 минут 59 секунд'],
+  [3601, '1 час 1 секунда'],
+  [86399, '23 часа 59 минут 59 секунд'],
+  [86400, '1 день'],
+  [189638, '2 дня 4 часа 40 минут 38 секунд'],
+  [5 * 86400, '5 дней'],
+])('formats a duration of %s seconds as %s', (seconds, expected) => {
+  expect(formatDuration(seconds)).toBe(expected)
+})
 
 test.each([
   [0, 'только что'],

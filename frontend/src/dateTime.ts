@@ -15,6 +15,16 @@ const timeFormatter = new Intl.DateTimeFormat('ru-RU', {
 
 const relativeFormatter = new Intl.RelativeTimeFormat('ru-RU', { numeric: 'always' })
 
+const durationUnits = [
+  { unit: 'day', seconds: 86400 },
+  { unit: 'hour', seconds: 3600 },
+  { unit: 'minute', seconds: 60 },
+  { unit: 'second', seconds: 1 },
+].map(({ unit, seconds }) => ({
+  seconds,
+  formatter: new Intl.NumberFormat('ru-RU', { style: 'unit', unit, unitDisplay: 'long' }),
+}))
+
 function validDate(value: Date | string | null) {
   if (value === null) return null
   const date = typeof value === 'string' ? new Date(value) : value
@@ -29,6 +39,19 @@ export function formatDateTime(value: Date | string | null) {
 export function formatTime(value: Date | string) {
   const date = validDate(value)
   return date ? timeFormatter.format(date) : '—'
+}
+
+export function formatDuration(elapsedSeconds: number) {
+  let remaining = Math.floor(elapsedSeconds)
+  const parts: string[] = []
+  for (const { seconds, formatter } of durationUnits) {
+    const value = Math.floor(remaining / seconds)
+    if (value > 0 || (seconds === 1 && parts.length === 0)) {
+      parts.push(formatter.format(value))
+    }
+    remaining %= seconds
+  }
+  return parts.join(' ')
 }
 
 export function formatRelative(value: Date | string | null, now: number = Date.now()) {

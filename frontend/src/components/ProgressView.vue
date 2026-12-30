@@ -4,7 +4,7 @@ import Button from 'primevue/button'
 import Tree, { type TreeExpandedKeys } from 'primevue/tree'
 import type { TreeNode } from 'primevue/treenode'
 import type { Progress, ProgressNode } from '../api/progress'
-import { formatRelative, useNow } from '../dateTime'
+import { formatDuration, formatRelative, useNow } from '../dateTime'
 import ProgressChart from './ProgressChart.vue'
 
 const props = defineProps<{ progress: Progress | null; loadingBlock: boolean }>()
@@ -55,7 +55,7 @@ const checkStatus = { pass: 'Пройдено', fail: 'Ошибка', unknown: '
     <div class="progress-heading">
       <h2>Прогресс</h2>
       <div v-if="progress" class="muted">
-        <span v-if="progress.elapsed_seconds !== null">Прошло {{ Math.floor(progress.elapsed_seconds) }} с · </span>
+        <span v-if="progress.elapsed_seconds !== null">Прошло {{ formatDuration(progress.elapsed_seconds) }} · </span>
         Обновлено {{ formatRelative(progress.last_update, now) }}
       </div>
     </div>
