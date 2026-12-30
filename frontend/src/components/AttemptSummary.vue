@@ -4,6 +4,13 @@ import type { AttemptDetail } from '../composables/useAttemptPolling'
 import { formatDateTime } from '../dateTime'
 
 defineProps<{ job: Job; attempt: AttemptDetail | null }>()
+
+const checkLabels: Record<string, string> = {
+  technical: 'Техническое завершение', error_markers: 'Маркеры ошибок', scf: 'Сходимость SCF',
+  optimization: 'Оптимизация', neb: 'Сходимость NEB', scan: 'Сканирование (SCAN)',
+  applicability: 'Применимость', frequency: 'Частоты',
+}
+const checkStatuses: Record<string, string> = { pass: 'Пройдено', fail: 'Ошибка', not_run: 'Не выполнено' }
 </script>
 
 <template>
@@ -24,7 +31,7 @@ defineProps<{ job: Job; attempt: AttemptDetail | null }>()
   <section v-if="attempt?.checks.length" class="panel">
     <h2>Проверки результата</h2>
     <div v-for="check in attempt.checks" :key="check.key" class="check-row">
-      <strong>{{ check.key }}</strong><span :class="['status', check.status === 'fail' ? 'failed' : '']">{{ check.status }}</span>
+      <strong>{{ checkLabels[check.key] ?? check.key }}</strong><span :class="['status', check.status === 'fail' ? 'failed' : '']">{{ checkStatuses[check.status] ?? check.status }}</span>
       <span>{{ check.evidence?.message }}</span>
     </div>
   </section>

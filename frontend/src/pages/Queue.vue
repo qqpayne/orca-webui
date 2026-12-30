@@ -85,7 +85,7 @@ function stop(queue: Queue) {
   const attempt = queue.active_attempt
   void mutate(async () => {
     const job = await getJob(attempt.job_id)
-    if (job.latest_attempt_id !== attempt.id) throw new Error('Attempt changed')
+    if (job.latest_attempt_id !== attempt.id) throw new Error('Попытка изменилась')
     await cancelJob(job)
   })
 }
