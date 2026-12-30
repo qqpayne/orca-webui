@@ -14,6 +14,7 @@ export interface ProgressChartData {
   x_label: string
   bars: boolean
   series: { name: string; data: [number, number][] }[]
+  tolerance?: number | null
 }
 
 export interface ProgressBlock {
@@ -22,6 +23,7 @@ export interface ProgressBlock {
   start_line: number
   end_line: number | null
   facts: Record<string, string | number>
+  criteria?: { label: string; unit: string; value: number; tolerance: number; converged: boolean }[]
   charts: ProgressChartData[]
   checks: { code: string; status: 'pass' | 'fail' | 'unknown'; message: string }[]
 }

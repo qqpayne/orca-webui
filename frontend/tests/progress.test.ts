@@ -47,6 +47,25 @@ test('renders only the selected block charts and hides stale charts while loadin
   expect(wrapper.findAll('[data-chart]').map(item => item.text())).toEqual(['-10'])
 })
 
+test('shows cycle values, tolerances and ORCA results in separate columns', () => {
+  const cycle: ProgressBlock = {
+    ...block(first.id, -10), label: 'Cycle 2', charts: [],
+    criteria: [
+      { label: 'Изменение энергии', unit: 'Eh', value: -0.0060718389, tolerance: 5e-6, converged: false },
+      { label: 'RMS шага', unit: 'bohr', value: 0.0015, tolerance: 0.002, converged: true },
+    ],
+  }
+  const wrapper = mount(ProgressView, {
+    props: { nodeId: first.id, progress: snapshot(cycle), loadingBlock: false },
+    global: { plugins: [PrimeVue] },
+  })
+  const [energy, step] = wrapper.findAll('tbody tr')
+  expect(energy.get('th').text()).toBe('Изменение энергии Eh')
+  expect(energy.findAll('td').map(cell => cell.text())).toEqual(['-6.07184e-3', '5e-6', 'Нет'])
+  expect(energy.get('td').attributes('title')).toBe('-6.0718389e-3')
+  expect(step.findAll('td').map(cell => cell.text())).toEqual(['1.5e-3', '2e-3', 'Да'])
+})
+
 test('loads progress only on its tab and requests selected blocks even after finalization', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const tab = ref<AttemptTab>('summary')

@@ -345,6 +345,15 @@ class ProgressChart(BaseModel):
     x_label: str
     bars: bool
     series: list[ProgressSeries]
+    tolerance: float | None = None
+
+
+class ProgressCriterion(BaseModel):
+    label: str
+    unit: str
+    value: float
+    tolerance: float
+    converged: bool
 
 
 class ProgressCheck(BaseModel):
@@ -359,6 +368,7 @@ class ProgressBlock(BaseModel):
     start_line: int
     end_line: int | None
     facts: dict[str, str | int | float]
+    criteria: list[ProgressCriterion] = Field(default_factory=list)
     charts: list[ProgressChart]
     checks: list[ProgressCheck]
 

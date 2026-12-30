@@ -50,10 +50,16 @@ def _optimization_charts(node):
                  _columns(cycles, {"Энергия": "energy"}))
     for name, label, unit in _CRITERIA:
         values = [(cycle.number, cycle.criteria[name]) for cycle in cycles if name in cycle.criteria]
-        yield _chart(name, label, unit, _CYCLE, {
-            label: [(number, criterion.value) for number, criterion in values],
-            "Допуск": [(number, criterion.tolerance) for number, criterion in values],
-        })
+        series = {label: [(number, criterion.value) for number, criterion in values]}
+        tolerance_points = [(number, criterion.tolerance) for number, criterion in values
+                            if isfinite(criterion.tolerance)]
+        tolerances = {tolerance for _, tolerance in tolerance_points}
+        if len(tolerances) > 1:
+            series["Допуск"] = tolerance_points
+        chart = _chart(name, label, unit, _CYCLE, series)
+        if len(tolerances) == 1:
+            chart["tolerance"] = tolerances.pop()
+        yield chart
 
 
 def _charts(node):
@@ -107,10 +113,6 @@ def _facts(node):
     if isinstance(node, _POINTS):
         facts["Координаты"] = ", ".join(str(value) for value in node.coordinates if value is not None) or None
         facts["Энергия (Eh)"] = node.energy
-    if isinstance(node, nodes.Cycle):
-        for name, label, unit in _CRITERIA:
-            if criterion := node.criteria.get(name):
-                facts[f"{label} ({unit})"] = f"{criterion.value:g} / {criterion.tolerance:g}"
     if isinstance(node, nodes.SCF):
         facts = {"Итерации": len(node.iterations), "Энергия SCF (Eh)": node.energy}
     if isinstance(node, nodes.Scan):
@@ -132,6 +134,17 @@ def _facts(node):
             if value is not None and (not isinstance(value, float) or isfinite(value))}
 
 
+def _cycle_criteria(node):
+    if not isinstance(node, nodes.Cycle):
+        return []
+    return [
+        {"label": label, "unit": unit, "value": criterion.value, "tolerance": criterion.tolerance,
+         "converged": criterion.converged}
+        for name, label, unit in _CRITERIA
+        if (criterion := node.criteria.get(name)) and isfinite(criterion.value) and isfinite(criterion.tolerance)
+    ]
+
+
 def calculation_progress(calc: nodes.Calculation | None, node_id: str | None):
     if calc is None or (not calc.children and calc.version is None and calc.termination.normal is None):
         return {"tree": None, "active_node_id": None, "block": None}
@@ -145,7 +158,8 @@ def calculation_progress(calc: nodes.Calculation | None, node_id: str | None):
     return {"tree": _tree(calc), "active_node_id": active.id if active is not calc else None,
             "block": {"id": selected.id, "label": _label(selected),
                       "start_line": selected.start.line, "end_line": selected.end.line if selected.end else None,
-                      "facts": _facts(selected), "charts": [chart for chart in _charts(selected) if chart["series"]],
+                      "facts": _facts(selected), "criteria": _cycle_criteria(selected),
+                      "charts": [chart for chart in _charts(selected) if chart["series"]],
                       "checks": [{"code": result.code, "status": result.status, "message": result.message}
                                  for result in check(calc).results if result.node_id == selected.id]}}
 

@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from orca_parse import Parser, nodes, read
 
-from orca_server.api import attempts
+from orca_server.api import attempts, dto
 from orca_server.files.logs import confirmed_attempt_log
 from orca_server.monitoring.log import ProgressReader
 from orca_server.monitoring.progress import calculation_progress
@@ -43,6 +43,29 @@ def test_progress_keeps_scf_curves_in_their_own_blocks():
     optimization = calculation_progress(calc, opt["id"])["block"]
     assert optimization["charts"][0]["series"][0]["data"] == [(1, -74.958498349527), (2, -74.964570188389)]
     assert all(not chart["id"].startswith("scf") for chart in optimization["charts"])
+
+
+def test_optimization_progress_separates_measurements_from_tolerance():
+    calc = read(FIXTURES / "opt/unconverged.out")
+    opt, = calc.find_all(nodes.Optimization)
+    optimization = dto.ProgressBlock.model_validate(calculation_progress(calc, opt.id)["block"])
+    charts = {chart.id: chart for chart in optimization.charts}
+    assert charts["rms_gradient"].tolerance == 0.0001
+    gradient, = charts["rms_gradient"].series
+    assert gradient.data == [(1, 0.0521249846), (2, 0.0254172298)]
+    assert charts["energy_change"].tolerance == 5e-6
+    delta, = charts["energy_change"].series
+    assert delta.data == [(2, -0.0060718389)]
+
+    first, second = opt.cycles
+    first_block = dto.ProgressBlock.model_validate(calculation_progress(calc, first.id)["block"])
+    assert len(first_block.criteria) == 4  # ORCA has no energy change for the first cycle.
+    second_block = dto.ProgressBlock.model_validate(calculation_progress(calc, second.id)["block"])
+    assert second_block.criteria[0].model_dump() == {
+        "label": "Изменение энергии", "unit": "Eh", "value": -0.0060718389,
+        "tolerance": 5e-6, "converged": False,
+    }
+    assert "Изменение энергии (Eh)" not in second_block.facts
 
 
 @pytest.mark.parametrize("fixture,node_type,chart_id,point", [

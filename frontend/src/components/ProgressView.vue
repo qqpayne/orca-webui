@@ -5,6 +5,7 @@ import Tree, { type TreeExpandedKeys } from 'primevue/tree'
 import type { TreeNode } from 'primevue/treenode'
 import type { Progress, ProgressNode } from '../api/progress'
 import { formatDuration, formatRelative, useNow } from '../dateTime'
+import { formatScientific } from '../formatScientific'
 import ProgressChart from './ProgressChart.vue'
 
 const props = defineProps<{ progress: Progress | null; loadingBlock: boolean }>()
@@ -89,6 +90,32 @@ const checkStatus = { pass: 'Пройдено', fail: 'Ошибка', unknown: '
             <dt>{{ label }}</dt><dd>{{ value }}</dd>
           </div>
         </dl>
+        <div v-if="block.criteria?.length" class="criteria-scroll">
+          <table class="criteria-table">
+            <thead>
+              <tr>
+                <th scope="col">Критерий сходимости</th>
+                <th scope="col" class="criterion-number">Значение</th>
+                <th scope="col" class="criterion-number">Допуск</th>
+                <th scope="col" class="criterion-status">В допуске</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="criterion in block.criteria" :key="criterion.label">
+                <th scope="row">
+                  {{ criterion.label }} <small class="criterion-unit">{{ criterion.unit }}</small>
+                </th>
+                <td class="criterion-number" :title="criterion.value.toExponential()">{{ formatScientific(criterion.value) }}</td>
+                <td class="criterion-number" :title="criterion.tolerance.toExponential()">{{ formatScientific(criterion.tolerance) }}</td>
+                <td class="criterion-status">
+                  <span class="status" :data-state="criterion.converged ? 'succeeded' : 'failed'">
+                    {{ criterion.converged ? 'Да' : 'Нет' }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <ProgressChart v-for="chart in block.charts" :key="chart.id" :group="chart" />
         <div v-for="(check, index) in block.checks" :key="index" class="check-row">
           <span>{{ check.message }}</span>
@@ -108,9 +135,22 @@ const checkStatus = { pass: 'Пройдено', fail: 'Ошибка', unknown: '
 .progress-navigation, .progress-block { min-width: 0; }
 .progress-tree-scroll { max-height: 65vh; overflow: auto; }
 .progress-tree-scroll :deep(.p-tree) { padding: 0; min-width: max-content; }
+.criteria-scroll { overflow-x: auto; }
+.criteria-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.criteria-table caption { text-align: left; font-weight: 600; padding-bottom: .4rem; }
+.criteria-table th, .criteria-table td { text-align: left; padding: .4rem .35rem; border-bottom: 1px solid var(--p-orca-border-subtle); }
+.criteria-table thead th, .criterion-unit { color: var(--p-orca-text-muted); font-weight: 500; }
+.criteria-table th.criterion-number, .criteria-table td.criterion-number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.criteria-table th.criterion-status, .criteria-table td.criterion-status { text-align: center; }
+.criterion-status .status { padding: .15rem .45rem; }
+.criterion-unit { white-space: nowrap; }
 .progress-block .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 @media (max-width: 760px) {
   .progress-layout { grid-template-columns: minmax(0, 1fr); }
   .progress-tree-scroll { max-height: 35vh; }
+}
+@media (max-width: 420px) {
+  .criteria-table { font-size: .8rem; }
+  .criteria-table th, .criteria-table td { padding-inline: .2rem; }
 }
 </style>
