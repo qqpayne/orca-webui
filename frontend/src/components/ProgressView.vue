@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import Button from 'primevue/button'
 import Tree, { type TreeExpandedKeys } from 'primevue/tree'
 import type { TreeNode } from 'primevue/treenode'
@@ -8,7 +9,7 @@ import { formatDuration, formatRelative, useNow } from '../dateTime'
 import { formatScientific } from '../formatScientific'
 import ProgressChart from './ProgressChart.vue'
 
-const props = defineProps<{ progress: Progress | null; loadingBlock: boolean }>()
+const props = defineProps<{ progress: Progress | null; loadingBlock: boolean; logRoute?: (line: number) => RouteLocationRaw }>()
 const nodeId = defineModel<string | null>('nodeId', { required: true })
 const now = useNow()
 const expanded = ref<TreeExpandedKeys>({})
@@ -84,7 +85,14 @@ const checkStatus = { pass: 'Пройдено', fail: 'Ошибка', unknown: '
       </div>
       <div v-if="block" :key="block.id" class="progress-block">
         <h3>{{ block.label }}</h3>
-        <p class="muted">Строки вывода {{ block.start_line }}{{ block.end_line ? '–' + block.end_line : ' и далее' }}</p>
+        <p class="muted">
+          Строки вывода
+          <template v-if="logRoute"><RouterLink :to="logRoute(block.start_line)">{{ block.start_line }}</RouterLink><template
+            v-if="block.end_line && block.end_line !== block.start_line">–<RouterLink
+              :to="logRoute(block.end_line)">{{ block.end_line }}</RouterLink></template><template
+            v-else-if="!block.end_line"> и далее</template></template>
+          <template v-else>{{ block.start_line }}{{ block.end_line ? '–' + block.end_line : ' и далее' }}</template>
+        </p>
         <dl v-if="Object.keys(block.facts).length" class="details-grid">
           <div v-for="(value, label) in block.facts" :key="label">
             <dt>{{ label }}</dt><dd>{{ value }}</dd>
@@ -133,6 +141,7 @@ const checkStatus = { pass: 'Пройдено', fail: 'Ошибка', unknown: '
 .progress-heading, .progress-tree-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
 .progress-layout { display: grid; grid-template-columns: minmax(16rem, 23rem) minmax(0, 1fr); gap: 1.5rem; }
 .progress-navigation, .progress-block { min-width: 0; }
+.progress-block a { color: var(--p-orca-accent-base); text-decoration: underline; }
 .progress-tree-scroll { max-height: 65vh; overflow: auto; }
 .progress-tree-scroll :deep(.p-tree) { padding: 0; min-width: max-content; }
 .criteria-scroll { overflow-x: auto; }

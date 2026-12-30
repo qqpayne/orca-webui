@@ -317,6 +317,7 @@ class LogPage(BaseModel):
     next_offset: int
     committed_offset: int
     final: bool
+    line_offset: int | None = None
 
 
 class TextPage(BaseModel):

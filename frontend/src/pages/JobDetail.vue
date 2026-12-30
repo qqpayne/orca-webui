@@ -7,6 +7,7 @@ import { getJob, retryJob, statusLabel, type Job, type JobDetail } from '../api/
 import { cancelJob } from '../api/queues'
 import { errorMessage } from '../api/client'
 import { getComputer, type Computer } from '../api/computers'
+import { parseLogLine, type LogChannel } from '../api/logs'
 import InputEditor from '../components/InputEditor.vue'
 import AttemptSummary from '../components/AttemptSummary.vue'
 import ProgressView from '../components/ProgressView.vue'
@@ -50,6 +51,8 @@ const attemptId = computed(() => {
 const tabs = [{ id: 'summary', label: 'Сводка' }, { id: 'input', label: 'Вход' }, { id: 'output', label: 'Выход' },
   { id: 'progress', label: 'Результаты' }, { id: 'files', label: 'Файлы' }] as const
 const tab = computed(() => attemptId.value ? tabs.find(item => item.id === route.query.tab)?.id ?? 'summary' : 'input')
+const logLine = computed(() => parseLogLine(route.query.line))
+const logChannel = computed(() => route.query.channel === 'stderr' ? 'stderr' : 'stdout')
 const { detail, files, progress, progressNode, progressBlockLoading, stdout, stderr,
   error: pollError, lastUpdate } = useAttemptPolling(attemptId, tab)
 const attemptInputs = computed(() => {
@@ -87,7 +90,17 @@ async function runAction(action: (current: Job) => Promise<unknown>) {
 function cancel() {
   if (window.confirm('Отменить расчёт или запросить остановку?')) void runAction(cancelJob)
 }
-function selectAttempt(id: string | null) { void router.replace({ query: { ...route.query, attempt: id ?? undefined } }) }
+function logRoute(line: number, channel: LogChannel = 'stdout') {
+  return { query: { ...route.query, tab: 'output', attempt: attemptId.value ?? undefined,
+    line: String(line), channel: channel === 'stderr' ? channel : undefined } }
+}
+function jumpToLog(line: number, channel: LogChannel) { void router.push(logRoute(line, channel)) }
+function clearLogLine() {
+  if (route.query.line !== undefined) void router.replace({ query: { ...route.query, line: undefined, channel: undefined } })
+}
+function selectAttempt(id: string | null) {
+  void router.replace({ query: { ...route.query, attempt: id ?? undefined, line: undefined, channel: undefined } })
+}
 onBeforeRouteLeave(to => {
   const current = job.value
   if (!current || to.name !== 'projects') return
@@ -124,7 +137,8 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
     </div>
     <nav class="tabs" aria-label="Данные расчёта">
       <template v-for="item in tabs" :key="item.id">
-        <RouterLink v-if="attemptId || item.id === 'input'" :to="{ query: { ...route.query, tab: item.id } }"
+        <RouterLink v-if="attemptId || item.id === 'input'"
+          :to="{ query: { ...route.query, tab: item.id, line: undefined, channel: undefined } }"
           :class="{ selected: tab === item.id }" :aria-current-value="tab === item.id ? 'page' : 'false'">{{ item.label }}</RouterLink>
         <span v-else role="link" aria-disabled="true" title="Доступно после запуска попытки">{{ item.label }}</span>
       </template>
@@ -137,8 +151,9 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
       :attempt-id="attemptId" :entries="attemptInputs" heading="Входные файлы попытки" />
     <AttemptSummary v-else-if="tab === 'summary'" :job="job" :attempt="detail" />
     <ProgressView v-else-if="tab === 'progress'" :key="attemptId ?? undefined" v-model:node-id="progressNode"
-      :progress="progress" :loading-block="progressBlockLoading" />
-    <OutputView v-else-if="tab === 'output'" :stdout="stdout" :stderr="stderr" />
+      :progress="progress" :loading-block="progressBlockLoading" :log-route="logRoute" />
+    <OutputView v-else-if="tab === 'output' && attemptId" :key="attemptId" :attempt-id="attemptId"
+      :stdout="stdout" :stderr="stderr" :line="logLine" :line-channel="logChannel" @jump="jumpToLog" @clear-line="clearLogLine" />
     <AttemptFiles v-else-if="tab === 'files' && attemptId" :key="`files-${attemptId}`"
       :attempt-id="attemptId" :entries="attemptResults" heading="Результаты" />
   </template>

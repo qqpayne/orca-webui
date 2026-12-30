@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 import { api, errorMessage } from '../api/client'
 import type { Attempt, FileEntry } from '../api/jobs'
+import { decodeLogSlice, emptyLog, getLogPage } from '../api/logs'
 import { getProgress, type Progress } from '../api/progress'
 
 export interface Check { key: string; required: boolean; status: string; evidence: { message?: string } | null }
@@ -10,6 +11,11 @@ export interface AttemptFileInfo { prepared_input_entries: FileEntry[]; result_e
 export type AttemptTab = 'summary' | 'input' | 'progress' | 'output' | 'files'
 
 const livePollDelay = 2000
+const logWindowSize = 1024 * 1024
+
+function outputCursor() {
+  return { offset: 0, bytes: new Uint8Array(0), final: false }
+}
 
 export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<AttemptTab>) {
   const detail = ref<AttemptDetail | null>(null)
@@ -18,14 +24,13 @@ export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<Attemp
   const progressNode = ref<string | null>(null)
   const loadedProgressNode = ref<string | null>()
   const progressBlockLoading = computed(() => loadedProgressNode.value !== progressNode.value)
-  const stdout = ref(''), stderr = ref('')
+  const stdout = shallowRef(emptyLog), stderr = shallowRef(emptyLog)
   const error = ref('')
   const lastUpdate = ref<Date | null>(null)
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let generation = 0
-  const offsets = { stdout: 0, stderr: 0 }
-  let decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
+  let output = { stdout: outputCursor(), stderr: outputCursor() }
 
   function stop() {
     generation++
@@ -38,9 +43,8 @@ export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<Attemp
     if (id !== previous[0]) {
       detail.value = null; files.value = null; progress.value = null
       loadedProgressNode.value = undefined
-      stdout.value = ''; stderr.value = ''; lastUpdate.value = null
-      offsets.stdout = 0; offsets.stderr = 0
-      decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
+      stdout.value = emptyLog; stderr.value = emptyLog; lastUpdate.value = null
+      output = { stdout: outputCursor(), stderr: outputCursor() }
       if (nodeId !== null) {
         progressNode.value = null
         return
@@ -54,15 +58,23 @@ export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<Attemp
 
     async function loadOutput(signal: AbortSignal) {
       for (const channel of ['stdout', 'stderr'] as const) {
-        const result = await api<{ data_base64: string; next_offset: number; committed_offset: number; final: boolean }>(
-          base + `/logs/${channel}?offset=${offsets[channel]}`, { signal })
+        const cursor = output[channel]
+        if (cursor.final) continue
+        const { bytes, end, final } = await getLogPage(currentAttempt, channel, cursor.offset, logWindowSize, signal, { tail: true })
         if (current !== generation) return
-        const bytes = Uint8Array.from(atob(result.data_base64), char => char.charCodeAt(0))
+        const start = end - bytes.length
+        const contiguous = start === cursor.offset
+        if (!bytes.length && contiguous && !final) continue
+
+        const retain = contiguous ? Math.min(cursor.bytes.length, logWindowSize - bytes.length) : 0
+        const buffer = new Uint8Array(retain + bytes.length)
+        if (retain) buffer.set(cursor.bytes.subarray(-retain))
+        buffer.set(bytes, retain)
+        cursor.bytes = buffer
+        cursor.offset = end
+        cursor.final = final
         const target = channel === 'stdout' ? stdout : stderr
-        target.value += decoders[channel].decode(bytes, { stream: !(result.final && result.next_offset === result.committed_offset) })
-        // Bound the visible tail; the full original remains downloadable.
-        if (target.value.length > 1024 * 1024) target.value = target.value.slice(-1024 * 1024)
-        offsets[channel] = result.next_offset
+        target.value = decodeLogSlice(buffer, end, final)
       }
     }
 
@@ -93,6 +105,7 @@ export function useAttemptPolling(attemptId: Ref<string | null>, tab: Ref<Attemp
           }
           case 'output':
             await loadOutput(signal)
+            if (output.stdout.final && output.stderr.final) delay = null
             break
         }
         if (current !== generation) return

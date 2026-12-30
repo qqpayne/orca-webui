@@ -14,7 +14,7 @@ from orca_server.api.jobs import tree_job
 from orca_server.api.projects import project_tree
 from orca_server.auth.dependencies import browser_user
 from orca_server.db import utcnow
-from orca_server.files.logs import confirmed_attempt_log, get_log, log_object_id
+from orca_server.files.logs import confirmed_attempt_log, get_log, log_line_offset, log_object_id
 from orca_server.files.metadata import AttemptRecord, MetadataError
 from orca_server.files.paths import open_regular
 from orca_server.files.manifests import entries, entry_info
@@ -234,31 +234,57 @@ def text_file(attempt_id: UUID, entry_id: UUID, request: Request, offset: int = 
         return {"text": data.decode("utf-8", errors="replace"), "next_offset": next_offset, "eof": next_offset == blob.size_bytes, "encoding": "utf-8"}
 
 
-@router.get("/attempts/{attempt_id}/logs/{channel}", response_model=dto.LogPage)
+def log_page_start(offset: int, size: int, limit_bytes: int, tail: bool) -> int:
+    if tail:
+        offset = max(offset, size - limit_bytes)
+    return min(offset, size)
+
+
+@router.get("/attempts/{attempt_id}/logs/{channel}", response_model=dto.LogPage, response_model_exclude_unset=True)
 def log_page(attempt_id: UUID, channel: str, request: Request, offset: int = Query(0, ge=0),
-             limit_bytes: int = Query(65536, ge=1, le=1024*1024), _user: User = Depends(browser_user)):
-    with request.app.state.sessions.begin() as db:
-        if pair := tree_attempt(db, request, attempt_id):
-            _, entry = pair
-            size, sealed = tree_log(db, entry, channel)
-            position = min(offset, size)
-            data = b""
-            if position < size:
-                with confirmed_attempt_log(storage(request).root, entry.path, channel, size) as (stream, _):
-                    stream.seek(position)
-                    data = stream.read(min(limit_bytes, size - position))
-            return {"data_base64": b64encode(data).decode("ascii"), "next_offset": position + len(data),
-                    "committed_offset": size, "final": sealed}
-        get_attempt(db, attempt_id)
-        log = get_log(db, attempt_id, channel, lock=True)
-        files = storage(request)
-        blob_id = log_object_id(attempt_id, channel)
-        blob_path = files.blob_path(blob_id)
-        path = blob_path if blob_path.exists() else files.part_path(blob_id)
-        offset = min(offset, log.committed_offset)
-        data = read_prefix(path, offset, min(limit_bytes, log.committed_offset - offset))
-        return {"data_base64": b64encode(data).decode("ascii"), "next_offset": offset + len(data),
-                "committed_offset": log.committed_offset, "final": log.final_blob_id is not None}
+             limit_bytes: int = Query(65536, ge=1, le=1024*1024), tail: bool = False,
+             line: int | None = Query(None, ge=1),
+             _user: User = Depends(browser_user)):
+    """Read a byte range, a tail, or a window around a one-based line number."""
+    with ExitStack() as opened:
+        stream = None
+        with request.app.state.sessions.begin() as db:
+            if pair := tree_attempt(db, request, attempt_id):
+                _, entry = pair
+                size, sealed = tree_log(db, entry, channel)
+                position = log_page_start(offset, size, limit_bytes, tail)
+                if size and (line is not None or position < size):
+                    stream, _ = opened.enter_context(confirmed_attempt_log(storage(request).root, entry.path, channel, size))
+            else:
+                get_attempt(db, attempt_id)
+                log = get_log(db, attempt_id, channel, lock=True)
+                size, sealed = log.committed_offset, log.final_blob_id is not None
+                position = log_page_start(offset, size, limit_bytes, tail)
+                if size and (line is not None or position < size):
+                    files = storage(request)
+                    blob_id = log_object_id(attempt_id, channel)
+                    path = files.blob_path(blob_id)
+                    if not path.exists():
+                        path = files.part_path(blob_id)
+                    stream = opened.enter_context(path.open("rb"))
+
+        # The open descriptor pins the committed prefix while finding the requested line.
+        location = {}
+        if line is not None:
+            if stream is None:
+                raise ApiError(404, "log_line_not_found", "The requested line is outside the committed log")
+            line_offset = log_line_offset(stream, size, line)
+            location["line_offset"] = line_offset
+            position = max(0, line_offset - min(4096, limit_bytes // 4))
+        data = b""
+        if stream is not None:
+            count = min(limit_bytes, size - position)
+            stream.seek(position)
+            data = stream.read(count)
+            if len(data) != count:
+                raise OSError("Committed log prefix is incomplete")
+        return {"data_base64": b64encode(data).decode("ascii"), "next_offset": position + len(data),
+                "committed_offset": size, "final": sealed, **location}
 
 
 @router.get("/attempts/{attempt_id}/progress", response_model=dto.ProgressInfo)

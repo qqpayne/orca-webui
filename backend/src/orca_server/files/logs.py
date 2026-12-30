@@ -1,6 +1,7 @@
 from contextlib import contextmanager, suppress
 import os
 from pathlib import Path
+from typing import BinaryIO
 from uuid import UUID, uuid5
 
 from sqlalchemy.orm import Session
@@ -11,6 +12,30 @@ from orca_server.files.manifests import lock_blobs
 from orca_server.files.paths import open_directory, open_regular_at, storage_key
 from orca_server.files.storage import Storage, append_prefix, integrity_error, publish, validate_chunk
 from orca_server.models.storage import FileBlob, LogStream
+
+
+def log_line_offset(stream: BinaryIO, size: int, line: int) -> int:
+    """Find a one-based physical line within the committed byte prefix."""
+    stream.seek(0)
+    remaining = line - 1
+    offset = 0
+    while remaining and offset < size:
+        chunk = stream.read(min(1024 * 1024, size - offset))
+        if not chunk:
+            raise OSError("Committed log prefix is incomplete")
+        count = chunk.count(b"\n")
+        if count >= remaining:
+            index = 0
+            for _ in range(remaining):
+                index = chunk.index(b"\n", index) + 1
+            offset += index
+            remaining = 0
+        else:
+            remaining -= count
+            offset += len(chunk)
+    if remaining or offset >= size:
+        raise ApiError(404, "log_line_not_found", "The requested line is outside the committed log")
+    return offset
 
 
 def log_object_id(attempt_id: UUID, channel: str) -> UUID:

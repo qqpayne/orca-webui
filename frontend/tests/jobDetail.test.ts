@@ -15,7 +15,7 @@ const prepared: FileEntry = { id: 'prepared', relative_path: 'job.inp', size_byt
 const executed: FileEntry = { ...prepared, id: 'executed', kind: 'executed_input' }
 const result: FileEntry = { ...prepared, id: 'result', relative_path: 'job.xyz', kind: 'work_file' }
 
-async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
+async function mountJob(query: string, overrides: Partial<JobDetailData> = {}, respond?: (url: URL) => Response | undefined) {
   const job: JobDetailData = {
     id: 'job', title: 'Test job', project_id: 'project', project_name: 'Test project', state: 'draft',
     project_path: [{ id: 'project', name: 'Test project', source: 'filesystem', virtual: false }],
@@ -27,6 +27,8 @@ async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
   }
   const fetchMock = vi.fn<typeof fetch>(async input => {
     const url = String(input)
+    const custom = respond?.(new URL(url, 'http://localhost'))
+    if (custom) return custom
     if (url === '/api/v1/jobs/job') return Response.json(job)
     if (url === '/api/v1/jobs/job/input') return Response.json({
       revision: job.revision, main_input_path: job.main_input_path, frozen: job.state !== 'draft',
@@ -52,7 +54,7 @@ async function mountJob(query: string, overrides: Partial<JobDetailData> = {}) {
     ],
   })
   await router.push('/jobs/job' + query)
-  const wrapper = mount(RouterView, { global: { plugins: [router, PrimeVue], stubs: { ProgressView: true } } })
+  const wrapper = mount(RouterView, { global: { plugins: [router, PrimeVue] } })
   await flushPromises()
   return { job, router, wrapper, fetchMock }
 }
@@ -109,6 +111,44 @@ test('a finalized attempt with a launch failure keeps its diagnostics accessible
   expect(wrapper.get('.tabs .selected').text()).toBe('Выход')
   expect(wrapper.findAll('nav [aria-disabled="true"]')).toHaveLength(0)
   expect(wrapper.text()).not.toContain('Зависимости')
+})
+
+test('opens the exact log line from results and from a manual line number', async () => {
+  const attempt = { ...currentAttempt, state: 'failed', finalized_at: date }
+  const node = { id: 'cycle', label: 'Cycle 1', open: false, children: [] }
+  const lines = ['Заголовок\r\n', 'Цикл SCF\r\n', 'Итог\n']
+  const bytes = Buffer.from(lines.join(''))
+  const { wrapper, router, fetchMock } = await mountJob('?tab=progress&from=projects', {
+    state: 'failed', latest_attempt_id: attempt.id, attempts: [attempt],
+  }, url => {
+    if (url.pathname.endsWith('/progress')) return Response.json({ tree: node, active_node_id: null, final: true,
+      last_update: date, elapsed_seconds: null,
+      block: { id: node.id, label: node.label, start_line: 2, end_line: 3, facts: {}, charts: [], checks: [] } })
+    if (url.pathname.endsWith('/logs/stdout') && url.searchParams.has('line')) {
+      const line = Number(url.searchParams.get('line'))
+      if (line > lines.length) return Response.json({ code: 'log_line_not_found', message: '' }, { status: 404 })
+      return Response.json({ data_base64: bytes.toString('base64'), next_offset: bytes.length, committed_offset: bytes.length,
+        final: true, line_offset: Buffer.byteLength(lines.slice(0, line - 1).join('')) })
+    }
+  })
+
+  expect(wrapper.get('a[href*="line=3"]').text()).toBe('3')
+  await wrapper.get('a[href*="line=2"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toMatchObject({ tab: 'output', line: '2', attempt: attempt.id, from: 'projects' })
+  expect(wrapper.get('pre mark').text()).toBe('Цикл SCF')
+
+  await wrapper.get('#log-line').setValue('1')
+  await wrapper.get('form.log-line-form').trigger('submit')
+  await flushPromises()
+  expect(router.currentRoute.value.query.line).toBe('1')
+  expect(wrapper.get('pre mark').text()).toBe('Заголовок')
+
+  await wrapper.get('#log-line').setValue('50')
+  await wrapper.get('form.log-line-form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Строка 50 отсутствует')
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/attempts/current/logs/stdout?'))).toBe(true)
 })
 
 test('returns to the project area and folder after switching tabs and attempts', async () => {
