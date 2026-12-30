@@ -91,8 +91,14 @@ def _charts(node):
             "Относительная энергия": [(image.distance, image.relative_energy) for image in node.profile],
         })
     elif isinstance(node, nodes.Vibrations):
-        yield _chart("frequencies", "Колебательные частоты", "cm⁻¹", "Мода",
-                     _columns(node.modes, {"Частота": "frequency"}), bars=True)
+        chart = _chart("frequencies", "Колебательные частоты", "cm⁻¹", "Мода",
+                       _columns(node.modes, {"Частота": "frequency"}), bars=True)
+        chart["spectrum"] = {
+            "imaginary": [mode.number for mode in node.imaginary_modes],
+            "intensities": {mode.number: mode.ir_intensity for mode in node.modes
+                            if mode.ir_intensity is not None and isfinite(mode.ir_intensity)},
+        }
+        yield chart
     elif isinstance(node, nodes.IRCBranch):
         yield _chart("irc-energy", "Энергия IRC", "Eh", "Шаг",
                      _columns(node.steps, {"Энергия": "energy"}))

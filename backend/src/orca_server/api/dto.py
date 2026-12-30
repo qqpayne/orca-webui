@@ -338,6 +338,11 @@ class ProgressSeries(BaseModel):
     data: list[tuple[float, float]]
 
 
+class VibrationalSpectrum(BaseModel):
+    imaginary: list[int]
+    intensities: dict[int, float]
+
+
 class ProgressChart(BaseModel):
     id: str
     title: str
@@ -345,6 +350,7 @@ class ProgressChart(BaseModel):
     x_label: str
     bars: bool
     series: list[ProgressSeries]
+    spectrum: VibrationalSpectrum | None = None
     tolerance: float | None = None
 
 

@@ -82,6 +82,15 @@ def test_progress_charts_include_values_from_orca_logs(fixture, node_type, chart
     assert point in chart["series"][0]["data"]
 
 
+def test_frequency_spectrum_keeps_mode_numbers_and_zero_intensity():
+    calc = read(FIXTURES / "freq/imaginary.out")
+    freq, *_ = calc.find_all(nodes.Frequencies)
+    block = dto.ProgressBlock.model_validate(calculation_progress(calc, freq.id)["block"])
+    spectrum = block.charts[0].spectrum
+    assert spectrum.imaginary == [6]
+    assert spectrum.intensities == {7: 9.97, 8: 9.98, 9: 0, 10: 7.15, 11: 7.15}
+
+
 def test_progress_resumes_at_complete_lines_and_respects_the_committed_prefix(tmp_path, monkeypatch):
     log = stdout_log(tmp_path)
     data = (FIXTURES / "scf/converged.out").read_bytes().strip(b"\n")

@@ -13,6 +13,7 @@ export interface ProgressChartData {
   unit: string
   x_label: string
   bars: boolean
+  spectrum?: { imaginary: number[]; intensities: Record<number, number> } | null
   series: { name: string; data: [number, number][] }[]
   tolerance?: number | null
 }

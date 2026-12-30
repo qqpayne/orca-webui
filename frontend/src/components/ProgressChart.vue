@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { init, use, type ECharts } from 'echarts/core'
 import { BarChart, LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent } from 'echarts/components'
+import { DataZoomComponent, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ProgressChartData } from '../api/progress'
 import { formatScientific } from '../formatScientific'
+import { vibrationalSpectrum } from '../vibrationalSpectrum'
 import { colors } from '../theme'
 
-use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, CanvasRenderer])
+use([BarChart, LineChart, DataZoomComponent, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, CanvasRenderer])
 const props = defineProps<{ group: ProgressChartData }>()
+const spectrum = computed(() => vibrationalSpectrum(props.group))
+const showRaw = ref(true)
+const showSmoothed = ref(true)
 const chartHost = ref<HTMLDivElement>()
 const axisStyle = {
   axisLabel: { color: colors.text.muted },
@@ -21,6 +25,16 @@ let chart: ECharts | null = null
 let observer: ResizeObserver | null = null
 function redraw() {
   const group = props.group
+  if (spectrum.value) {
+    chart?.setOption({
+      ...spectrum.value.options,
+      legend: {
+        show: false,
+        selected: { raw: !spectrum.value.measured || showRaw.value, smoothed: showSmoothed.value },
+      },
+    }, { replaceMerge: ['series'] })
+    return
+  }
   const tolerance = group.tolerance
   const hasTolerance = tolerance != null || group.series.some(series => series.name === 'Допуск')
   // The reference line does not contribute to the automatic axis extent.
@@ -67,10 +81,40 @@ onMounted(() => {
     redraw()
   }
 })
-watch(() => props.group, redraw, { deep: true })
+watch([() => props.group, showRaw, showSmoothed], redraw, { deep: true })
 onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose() })
 </script>
 <template>
   <h3>{{ group.title }}</h3>
-  <div ref="chartHost" class="chart" />
+  <template v-if="spectrum">
+    <ul v-if="spectrum.imaginary.length" class="imaginary" aria-label="Мнимые моды">
+      <li v-for="mode in spectrum.imaginary" :key="mode.number">
+        Мнимая мода №{{ mode.number }} · {{ mode.frequency.toFixed(2) }} см⁻¹
+      </li>
+    </ul>
+    <p v-if="!spectrum.hasLines" class="muted">Нет положительных частот.</p>
+    <template v-else>
+      <div v-if="spectrum.measured" class="spectrum-controls" role="group" aria-label="Отображение спектра">
+        <label><input v-model="showRaw" type="checkbox">Исходные линии</label>
+        <label><input v-model="showSmoothed" type="checkbox">Сглаженная кривая</label>
+      </div>
+      <p class="muted">{{ spectrum.note }}</p>
+    </template>
+  </template>
+  <div v-show="spectrum?.hasLines !== false" ref="chartHost" class="chart" />
 </template>
+
+<style scoped>
+.spectrum-controls { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+.spectrum-controls label { display: flex; align-items: center; gap: .4rem; cursor: pointer; }
+.spectrum-controls input { margin: 0; cursor: pointer; accent-color: var(--p-orca-accent-base); }
+.spectrum-controls label:first-child input { accent-color: var(--p-orca-warning-base); }
+.imaginary { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; }
+.imaginary li {
+  background: var(--p-orca-warning-soft);
+  color: var(--p-orca-warning-base);
+  padding: .4rem .7rem;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+</style>
