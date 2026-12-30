@@ -1,1 +1,1 @@
-Synthetic fixture excerpts authored for deterministic tests. They contain representative ORCA 6.1-style markers and artificial numeric values; they are not output from a scientific calculation. Real ORCA validation is tracked separately in quickstart.md.
+The complete run contains both directions of the ammonia inversion path. The error run stops when ORCA tries to read a missing Hessian. [Fixture sources](../README.md)

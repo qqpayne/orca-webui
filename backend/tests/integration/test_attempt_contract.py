@@ -39,7 +39,10 @@ def test_full_attempt_and_inventory_replay(migrated, api_client, monkeypatch, fi
     with api_client(create_app(migrated)) as client:
         browser = authenticated(client)
         job = client.get("/api/v1/jobs").json()["items"][0] if filesystem else create_draft(client, browser, legacy=True)
-        input_data = b"! SP\n* xyz 0 1\nH 0 0 0\n*\n"
+        input_data = b"! HF STO-3G TightSCF SOSCF SP\n"
+        if fixture == "unconverged.out":
+            input_data += b"%scf\n  MaxIter 2\nend\n"
+        input_data += b"\n* xyz 0 1\nO 0.0000 0.0000 0.0000\nH 0.9500 0.0000 0.0000\nH -0.3000 1.0000 0.0000\n*\n"
         transfer = begin(client, browser, job, "main.inp", input_data)
         assert chunk(client, browser, transfer, input_data, 0).status_code == 200
         completed = client.post(transfer + "/complete", headers=browser, json={"revision": job["revision"]}).json()
@@ -76,7 +79,7 @@ def test_full_attempt_and_inventory_replay(migrated, api_client, monkeypatch, fi
         assert client.post(attempt + "/accept", headers=auth, json=accept).json()["state"] == "preparing"
         executed = input_data + b"%maxcore 1536\n%pal nprocs 2 end\n"
         authorization = {"manifest_digest": manifest["digest"], "executed_input_sha256": sha256(executed).hexdigest(),
-                         "orca_version": "6.1.0", "nprocs": 2, "memory_budget_mib": 4096, "maxcore_mib": 1536}
+                         "orca_version": "6.1.1", "nprocs": 2, "memory_budget_mib": 4096, "maxcore_mib": 1536}
         allowed = client.post(attempt + "/authorize-launch", headers=auth, json=authorization)
         assert allowed.status_code == 200, allowed.text
         assert client.post(attempt + "/authorize-launch", headers=auth, json=authorization).json() == allowed.json()
@@ -161,7 +164,11 @@ def test_full_attempt_and_inventory_replay(migrated, api_client, monkeypatch, fi
         scf, = evaluation["children"]
         assert progress["block"]["id"] == evaluation["id"]
         assert progress["block"]["charts"] == []
-        energy = -75.123456789 if outcome == "succeeded" else -74.9
-        assert progress["block"]["facts"]["Энергия (Eh)"] == energy
+        success = outcome == "succeeded"
+        assert result["technical_status"] == outcome
+        assert progress["block"]["facts"].get("Энергия (Eh)") == (-74.958498349527 if success else None)
         block = client.get(progress_url, params={"node_id": scf["id"]}).json()["block"]
-        assert block["charts"][0]["series"][0]["data"][-1][1] == energy
+        assert block["charts"][0]["series"][0]["data"][-1] == (
+            [10, -74.95849834924326] if success else [2, -74.9155911854512]
+        )
+        assert [check["status"] for check in block["checks"]] == ["pass" if success else "fail"]

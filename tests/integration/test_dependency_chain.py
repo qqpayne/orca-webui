@@ -35,7 +35,7 @@ def draft(client, project, title, command, fixture, dependency=None):
     return patched.json()
 
 
-@pytest.mark.skipif(os.environ.get('ORCA_TEST_DEPENDENCY_CHAIN') != '1', reason='Requires two disposable Linux agents with synthetic fixtures')
+@pytest.mark.skipif(os.environ.get('ORCA_TEST_DEPENDENCY_CHAIN') != '1', reason='Requires two disposable Linux agents using fixture replay')
 def test_neb_frequency_irc_chain_on_two_agents():
     origin = os.environ['ORCA_TEST_ORIGIN']
     with httpx.Client(base_url=origin + '/api/v1', verify=ssl.create_default_context(cafile=os.environ['ORCA_TEST_CA_FILE']),

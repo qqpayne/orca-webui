@@ -1,8 +1,8 @@
 {
-  "scf/converged.out": {"scf_energy": -75.123456789, "final_energy": -75.123456789},
-  "opt/converged.out": {"opt_energy": -99.02, "opt_rms_gradient": 0.0001, "opt_rms_gradient_tolerance": 0.0003},
-  "neb/neb_ts_converged.out": {"neb_force": 0.001, "neb_barrier": 0.018, "opt_energy": -99.982},
-  "scan/relaxed_complete.out": {"scan_coordinate": 1.1, "scan_energy": -99.02, "scan_total": 2, "scan_completed": 2},
-  "freq/imaginary.out": {"frequency": -250.0},
-  "irc/complete.out": {"irc_energy": -100.15}
+  "scf/converged.out": {"last_iteration_energy": -74.95849834924326, "final_energy": -74.958498349527},
+  "opt/converged.out": {"last_cycle_energy": -74.965901186401, "rms_gradient": 0.0000504497, "rms_gradient_tolerance": 0.0001},
+  "neb/neb_ts_converged.out": {"max_force": 0.00102, "barrier": 0.016527, "final_energy": -55.437665287576},
+  "scan/relaxed_complete.out": {"coordinates": [0.95, 1.0, 1.05], "energies": [-74.963967843687, -74.965774051713, -74.962098865437]},
+  "freq/imaginary.out": {"imaginary_mode": 6, "frequency": -1117.83},
+  "irc/complete.out": {"forward_last_energy": -55.455416, "backward_last_energy": -55.455416}
 }

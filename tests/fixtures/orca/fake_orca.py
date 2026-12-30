@@ -12,7 +12,7 @@ import time
 
 def main() -> int:
     if len(sys.argv) == 2 and sys.argv[1] in {"--version", "-v"}:
-        print("Fake ORCA 6.1.0")
+        print("Fake ORCA 6.1.1")
         return 0
     if len(sys.argv) != 2:
         return 2
@@ -69,10 +69,17 @@ def main() -> int:
         if not all(probes.values()):
             return 3
     fixture = directives.get("ORCA_FAKE_FIXTURE", "scf/unconverged.out" if mode == "unconverged" else "scf/converged.out")
-    supported = {"scf/converged.out", "scf/unconverged.out", "neb/neb_ts_converged.out", "neb/neb_ts_unconverged.out",
-                 "freq/imaginary.out", "irc/complete.out", "irc/error.out"}
-    if fixture not in supported:
-        raise ValueError("Unknown synthetic fixture")
+    exit_codes = {
+        "scf/converged.out": 0,
+        "scf/unconverged.out": 0,
+        "neb/neb_ts_converged.out": 0,
+        "neb/neb_ts_unconverged.out": 0,
+        "freq/imaginary.out": 0,
+        "irc/complete.out": 0,
+        "irc/error.out": 2,
+    }
+    if fixture not in exit_codes:
+        raise ValueError("Unknown ORCA fixture")
     lines = (Path(__file__).parent / fixture).read_text().splitlines()
     print("fake ORCA diagnostic on stderr", file=sys.stderr, flush=True)
     input_path.with_suffix(".xyz").write_text("1\nsynthetic geometry\nH 0 0 0\n")
@@ -83,7 +90,9 @@ def main() -> int:
             chunk = block[:min(size, len(block))]
             file.write(chunk)
             size -= len(chunk)
-    for line in lines[:-1]:
+    for line in lines:
+        if mode in {"failure", "interrupt"} and "ORCA TERMINATED NORMALLY" in line:
+            break
         print(line, flush=True)
         time.sleep(delay)
     if mode == "failure":
@@ -91,8 +100,7 @@ def main() -> int:
         return 1
     if mode == "interrupt":
         os.kill(os.getpid(), signal.SIGTERM)
-    print(lines[-1], flush=True)
-    return 0
+    return exit_codes[fixture]
 
 
 if __name__ == "__main__":

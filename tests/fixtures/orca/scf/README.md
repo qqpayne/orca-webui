@@ -1,12 +1,10 @@
-# Synthetic SCF/SP fixtures
+# SCF/SP fixtures
 
-These are hand-authored synthetic logs for transport and parser tests.
-They contain no real ORCA output or scientific calculation results.
+These ORCA 6.1.1 logs describe Hartree–Fock calculations on water. [Fixture sources](../README.md)
 
-| Fixture | SCF | Final energy (Eh) | Iteration energies (Eh) |
+| Fixture | SCF | Final single-point energy (Eh) | Last iteration energy (Eh) |
 |---|---|---|---|
-| converged.out | converged, 3 cycles | -75.1234567890 | -75.0, -75.12345, -75.123456789 |
-| unconverged.out | failed | -74.9 | -75.0, -74.9 |
+| converged.out | converged after 10 cycles | -74.958498349527 | -74.95849834924326 |
+| unconverged.out | stopped at the SCF iteration limit | unavailable | -74.9155911854512 |
 
-Both logs contain a normal termination marker. The second tests the
-distinction between normal process completion and scientific success.
+The unconverged run exits with code zero on the local ORCA installation and prints a LEANSCF error termination.

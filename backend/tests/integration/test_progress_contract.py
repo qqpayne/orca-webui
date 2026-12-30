@@ -10,7 +10,7 @@ from test_queue_contract import queued
 
 def test_progress_replays_partial_line_and_preserves_the_tree_on_restart(migrated, api_client):
     app = create_app(migrated)
-    stdout = (Path(__file__).resolve().parents[3] / "tests/fixtures/orca/opt/two_cycles.out").read_bytes()
+    stdout = (Path(__file__).resolve().parents[3] / "tests/fixtures/orca/opt/unconverged.out").read_bytes()
     split = stdout.index(b"-74.9639761561221292") + 5
     prefix, suffix = stdout[:split], stdout[split:]
     with api_client(app) as client:

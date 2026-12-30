@@ -1,1 +1,1 @@
-Synthetic fixture excerpts authored for deterministic tests. They contain representative ORCA 6.1-style markers and artificial numeric values; they are not output from a scientific calculation. Real ORCA validation is tracked separately in quickstart.md.
+The frequency calculation on planar ammonia reports one imaginary mode at −1117.83 cm⁻¹ and thermochemistry at three temperatures. [Fixture source](../README.md)

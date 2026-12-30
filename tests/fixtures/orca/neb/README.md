@@ -1,1 +1,1 @@
-Synthetic fixture excerpts authored for deterministic tests. They contain representative ORCA 6.1-style markers and artificial numeric values; they are not output from a scientific calculation. Real ORCA validation is tracked separately in quickstart.md.
+The ammonia inversion logs cover a converged NEB-CI with endpoint preoptimization, a converged NEB-TS, and a NEB-TS that reaches the cycle limit during transition-state optimization. [Fixture sources](../README.md)
