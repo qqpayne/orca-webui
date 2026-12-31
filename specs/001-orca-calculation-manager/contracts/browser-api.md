@@ -62,7 +62,7 @@ Queue response {computer_id, queue_revision, paused, active_attempt?, waiting: [
 | PUT /computers/{id}/queue/pause | {queue_revision, paused} | 200 Queue |
 | POST /jobs/{id}/move | {revision, from_queue_revision, to_queue_revision, computer_id, position?} | 200 {job, from_queue, to_queue}; expecting waiting state |
 | POST /jobs/{id}/cancel | {revision} | 200 cancelled waiting Job or active Job with stop_pending=true |
-| POST /jobs/{id}/retry | {revision} | 200 Job (interrupted only, current selected computer, new attempt when reserved) |
+| POST /jobs/{id}/retry | {revision} | 200 Job (failed, interrupted, or cancelled; current selected computer; new attempt when reserved) |
 | POST /jobs/{id}/archive | {revision, archived: true/false} | 200 Job, terminal states |
 | DELETE /jobs/{id} | {revision, confirm: true} | 204 if terminal and no unfinished/noncancelled dependent; 409 with blocking IDs otherwise |
 

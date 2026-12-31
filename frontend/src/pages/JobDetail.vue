@@ -41,7 +41,8 @@ const nodeError = ref('')
 const actionBusy = ref(false), actionError = ref('')
 const canCancel = computed(() => job.value && !job.value.stop_pending &&
   ['queued', 'waiting_dependency', 'blocked', 'preparing', 'running'].includes(job.value.state))
-const canRetry = computed(() => job.value?.state === 'interrupted' && !job.value.archived_at && !node.value?.archived_at)
+const canRetry = computed(() => job.value && !job.value.archived_at && !node.value?.archived_at &&
+  ['interrupted', 'failed', 'cancelled'].includes(job.value.state))
 let controller: AbortController | undefined
 const selectedAttempt = computed(() => job.value?.attempts.find(attempt => attempt.id === route.query.attempt)?.id ?? null)
 const attemptId = computed(() => {

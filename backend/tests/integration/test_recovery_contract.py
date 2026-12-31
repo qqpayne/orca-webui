@@ -18,12 +18,16 @@ from test_draft_contract import authenticated
 from test_queue_contract import queued
 
 
-def test_retry_retains_prepared_manifest_and_history(migrated, api_client):
+@pytest.mark.parametrize(('outcome', 'reason'), [
+    ('interrupted', 'external_interruption'), ('failed', 'launch_error'), ('cancelled', 'user_stop'),
+])
+@pytest.mark.parametrize('legacy', [False, pytest.param(True, marks=pytest.mark.legacy_storage)])
+def test_retry_retains_prepared_manifest_and_history(migrated, api_client, outcome, reason, legacy):
     app = create_app(migrated)
     with api_client(app) as client:
         headers = authenticated(client)
         node = client.get('/api/v1/computers').json()[0]
-        job = queued(client, headers, node['id'])
+        job = queued(client, headers, node['id'], legacy=legacy)
         install = str(uuid4())
         auth = {'Authorization': 'Bearer token-one', 'X-Agent-Installation': install}
         payload = {'installation_id': install, 'agent_version': '0.1.0', 'configured_cores': 1,
@@ -38,21 +42,30 @@ def test_retry_retains_prepared_manifest_and_history(migrated, api_client):
             assert r.status_code in (200, 201), r.text
             return r.json()
         observed = datetime.now(timezone.utc).isoformat()
-        post('/events', {'seq': 1, 'kind': 'terminal', 'observed_at': observed,
-                         'payload': {'reason': 'external_interruption', 'no_active_process': True}})
+        base = f"/api/v1/jobs/{job['id']}"
+        terminal_seq = 1
+        terminal = {'reason': reason, 'no_active_process': True}
+        if outcome == 'cancelled':
+            current = client.get(base).json()
+            client.post(base + '/cancel', headers=headers, json={'revision': current['revision']}).raise_for_status()
+            stop = client.post(url, headers=auth, json=payload).json()['stop']
+            post('/events', {'seq': 1, 'kind': 'stop_applied', 'observed_at': observed,
+                             'payload': {'command_id': stop['command_id'], 'no_active_process': True}})
+            terminal_seq += 1
+            terminal['applied_stop_command_id'] = stop['command_id']
+        post('/events', {'seq': terminal_seq, 'kind': 'terminal', 'observed_at': observed, 'payload': terminal})
         entries = [{'client_transfer_id': str(uuid4()), 'kind': kind, 'relative_path': kind + '.log',
                     'size_bytes': 0, 'sha256': sha256(b'').hexdigest()} for kind in ('stdout', 'stderr')]
         digest = canonical_digest(result_descriptor(entries, []))
-        post('/events', {'seq': 2, 'kind': 'inventory_complete', 'observed_at': observed, 'payload': {'manifest_digest': digest}})
+        post('/events', {'seq': terminal_seq + 1, 'kind': 'inventory_complete', 'observed_at': observed, 'payload': {'manifest_digest': digest}})
         manifest = post('/result-manifest', {'manifest_digest': digest, 'entries': entries, 'diagnostics': []})
         for entry in entries:
             post('/logs/' + entry['kind'] + '/seal', {'size_bytes': 0, 'sha256': entry['sha256']})
-        final = {'manifest_id': manifest['manifest_id'], 'manifest_digest': digest, 'terminal_event_seq': 1}
+        final = {'manifest_id': manifest['manifest_id'], 'manifest_digest': digest, 'terminal_event_seq': terminal_seq}
         receipt = post('/finalize', final)
-        assert receipt['outcome'] == 'interrupted'
+        assert receipt['outcome'] == outcome
         assert post('/finalize', final) == receipt
         assert client.post(url, headers=auth, json={**payload, 'ready_for_assignment': False, 'last_receipt_id': receipt['receipt_id']}).status_code == 200
-        base = f"/api/v1/jobs/{job['id']}"
         current = client.get(base).json()
         result = client.post(base + '/retry', headers=headers, json={'revision': current['revision']})
         assert result.status_code == 200, result.text
@@ -62,7 +75,7 @@ def test_retry_retains_prepared_manifest_and_history(migrated, api_client):
         renewed = client.post(url, headers=auth, json=payload).json()['assignment']
         assert renewed['attempt_id'] != str(attempt_id) and renewed['attempt_number'] == 2
         assert renewed['prepared_manifest_id'] == assignment['prepared_manifest_id']
-        assert client.get(base).json()['attempts'][0]['state'] == 'interrupted'
+        assert client.get(base).json()['attempts'][0]['state'] == outcome
 
 
 def set_reconcile_input(monkeypatch, settings, computer_id, report, confirmation='yes', author='bob'):

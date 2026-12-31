@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from uuid import uuid4
 
+import pytest
+
 from orca_server.main import create_app
 from orca_server.files.manifests import canonical_digest, result_descriptor
 from test_draft_contract import authenticated, begin, chunk, create_draft
@@ -112,18 +114,35 @@ def test_concurrent_cycle_rejected(migrated, api_client):
         assert statuses == [200, 422]
 
 
-def test_cancelled_source_blocks_waiting_dependency(migrated, api_client):
+@pytest.mark.parametrize('legacy', [False, pytest.param(True, marks=pytest.mark.legacy_storage)])
+def test_cancelled_source_blocks_waiting_dependency_until_retry(migrated, api_client, legacy):
     with api_client(create_app(migrated)) as client:
         headers = authenticated(client)
         node = client.get('/api/v1/computers').json()[0]
-        source = queued(client, headers, node['id'])
-        target = draft_input(client, headers, b'! SP\n* xyzfile 0 1 alias.xyz\n')
+        source = queued(client, headers, node['id'], legacy=legacy)
+        target = draft_input(client, headers, b'! SP\n* xyzfile 0 1 alias.xyz\n', legacy=legacy)
         base = f"/api/v1/jobs/{target['id']}"
         linked = client.put(base + '/dependencies', headers=headers, json={'revision': target['revision'], 'items': [
             {'source_job_id': source['id'], 'source_path': 'geometry.xyz', 'target_path': 'alias.xyz'}]}).json()
         response = client.post(base + '/submit', headers=headers, json={'revision': linked['revision'], 'computer_id': node['id']})
         response.raise_for_status()
         assert response.json()['state'] == 'waiting_dependency'
-        client.post(f"/api/v1/jobs/{source['id']}/cancel", headers=headers, json={'revision': source['revision']}).raise_for_status()
+        source_base = f"/api/v1/jobs/{source['id']}"
+        cancelled_source = client.post(source_base + '/cancel', headers=headers, json={'revision': source['revision']})
+        cancelled_source.raise_for_status()
         blocked = client.get(base).json()
         assert blocked['state'] == 'blocked' and blocked['block_reason']['code'] == 'source_cancelled'
+
+        cancelled_target = client.post(base + '/cancel', headers=headers, json={'revision': blocked['revision']})
+        cancelled_target.raise_for_status()
+        retried_target = client.post(base + '/retry', headers=headers, json={'revision': cancelled_target.json()['revision']})
+        retried_target.raise_for_status()
+        assert retried_target.json()['state'] == 'blocked'
+        assert retried_target.json()['block_reason']['code'] == 'source_cancelled'
+        assert retried_target.json()['frozen_manifest_id'] == blocked['frozen_manifest_id']
+        assert retried_target.json()['attempts'] == []
+
+        retried_source = client.post(source_base + '/retry', headers=headers, json={'revision': cancelled_source.json()['revision']})
+        retried_source.raise_for_status()
+        assert retried_source.json()['state'] == 'queued'
+        assert client.get(base).json()['state'] == 'waiting_dependency'

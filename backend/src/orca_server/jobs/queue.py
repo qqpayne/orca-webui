@@ -24,6 +24,10 @@ from orca_server.models.attempts import Reservation
 from orca_server.models.jobs import Job, OperationReceipt, QueueEntry, WAITING_STATES
 
 
+RETRYABLE_STATES = {'interrupted', 'failed', 'cancelled'}
+RETRY_STATE_ERROR = 'Only an unarchived failed, interrupted, or cancelled calculation with frozen input files can be retried'
+
+
 class Submission(Record):
     volume_id: UUID
     job_path: RelativePath
@@ -314,15 +318,18 @@ def cancel(db: Session, job: Job, actor: User, revision: int) -> None:
 
 
 def retry(db: Session, job: Job, actor: User, revision: int) -> None:
+    from orca_server.jobs.dependencies import readiness, refresh_dependents
+
     check_job_revision(job, revision)
-    if job.state != "interrupted" or job.archived_at is not None or job.prepared_manifest_id is None:
-        raise ApiError(409, "invalid_job_state", "Only an unarchived interrupted job can be retried", {
+    if job.state not in RETRYABLE_STATES or job.archived_at is not None or job.frozen_manifest_id is None:
+        raise ApiError(409, "invalid_job_state", RETRY_STATE_ERROR, {
             "state": job.state, "revision": job.revision,
         })
     enqueue(db, job, job.computer_id)
+    job.state = readiness(db, job)[0]
     touch_job(job)
-    audit(db, actor.id, "job", job.id, "retry", previous_attempt_id=str(job.latest_attempt_id))
-    from orca_server.jobs.dependencies import refresh_dependents
+    audit(db, actor.id, "job", job.id, "retry",
+          previous_attempt_id=str(job.latest_attempt_id) if job.latest_attempt_id else None)
     refresh_dependents(db, job.id)
 
 
@@ -372,6 +379,8 @@ def move_tree_job(db: Session, root: Path, index, entry, data, actor: User) -> d
 
 
 def change_tree_queue(sessions, root: Path, volume_id: UUID, job_id: UUID, user: User, revision: int, kind: Literal["retry", "cancel"]):
+    from orca_server.jobs.dependencies import refresh_tree_dependents, tree_readiness
+
     with sessions.begin() as db:
         index = refresh_tree(db, root, volume_id)
         lock_jobs(db, (job_id,))
@@ -385,12 +394,14 @@ def change_tree_queue(sessions, root: Path, volume_id: UUID, job_id: UUID, user:
             return
         if entry.archived or job.revision != revision or slot is None:
             raise ApiError(409, "job_conflict", "Job state or revision has changed")
+        status, block_reason = "cancelled", None
         if kind == "retry":
-            if job.status != "interrupted" or job.manifest is None or not job.manifest.ready:
-                raise ApiError(409, "invalid_job_state", "Only an unarchived interrupted job can be retried")
+            if job.status not in RETRYABLE_STATES or job.manifest is None:
+                raise ApiError(409, "invalid_job_state", RETRY_STATE_ERROR)
             verify_input_files(root, entry.path, job.manifest)
+            status, block_reason = tree_readiness(index, job)
         queue_lock(db)
-        computer = get_computer(db, slot.computer_id)
+        computer = validate_computer(db, slot.computer_id) if kind == "retry" else get_computer(db, slot.computer_id)
         if kind == "cancel" and active:
             if job.status not in {"preparing", "running"}:
                 raise ApiError(409, "invalid_job_state", "Job cannot be stopped in its current state")
@@ -407,7 +418,8 @@ def change_tree_queue(sessions, root: Path, volume_id: UUID, job_id: UUID, user:
         if kind == "cancel" and (job.status not in WAITING_STATES or slot.position is None):
             raise ApiError(409, "invalid_job_state", "Only waiting calculations or an active process can be cancelled")
         now = utcnow()
-        saved = revise(job, status="queued" if kind == "retry" else "cancelled", reason=None, block_reason=None, updated_at=now,
+        saved = revise(job, status=status, reason=block_reason["message"] if block_reason else None,
+                       block_reason=block_reason, updated_at=now,
                        status_changed_at=now, history=(*job.history, HistoryEntry(
                            action=kind, at=now, actor=Author(id=user.id, username=user.username))))
         operation = Submission(id=uuid4(), volume_id=volume_id, job_path=entry.path, previous_revision=revision,
@@ -416,7 +428,5 @@ def change_tree_queue(sessions, root: Path, volume_id: UUID, job_id: UUID, user:
                                kind=kind)
         save_record(root, operation.path, operation)
         _confirm_submission(db, root, operation)
-        from orca_server.jobs.dependencies import refresh_tree_dependents
-
         refresh_tree_dependents(db, root, volume_id, job.id)
     _remove_submission(root, operation)
