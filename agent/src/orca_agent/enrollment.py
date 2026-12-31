@@ -9,7 +9,7 @@ import secrets
 
 import httpx
 
-from orca_agent.config import load_config, prompt_config, save_config
+from orca_agent.config import load_config, prompt_config, prompt_server_url, save_config
 from orca_agent.protocol import detect_version, make_client, poll_payload, send
 from orca_agent.state import State
 
@@ -32,7 +32,7 @@ def enroll(path: Path, ca_file: Path | None = None):
                 save_config(pending, config)
             print(f"Resuming enrollment at {config.server_url}")
         else:
-            url = input("Server HTTPS URL: ").strip().rstrip("/")
+            url = prompt_server_url()
             config = prompt_config(url, secrets.token_urlsafe(32), ca_file=ca_file)
             if (config.data_root / "state.sqlite3").exists():
                 raise EnrollmentError("Existing agent journal found. Restore its configuration before continuing")

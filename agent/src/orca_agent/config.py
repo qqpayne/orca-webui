@@ -12,6 +12,10 @@ from uuid import UUID, uuid4
 import psutil
 
 
+class ConfigError(ValueError):
+    """An operator-facing configuration error that omits raw input."""
+
+
 @dataclass(frozen=True)
 class Config:
     server_url: str
@@ -26,33 +30,44 @@ class Config:
     mpi_root: Path | None = None
 
     def validate(self):
-        url = urlsplit(self.server_url)
-        if url.scheme != "https" or not url.hostname or url.username or url.password or url.path not in ("", "/") or url.query or url.fragment:
-            raise ValueError("Expected an HTTPS server origin")
+        try:
+            url = urlsplit(self.server_url)
+            _ = url.port  # Reject malformed explicit ports.
+        except ValueError:
+            raise ConfigError("Expected an HTTPS server origin") from None
+        if (
+            url.scheme != "https" or not url.hostname or url.username is not None
+            or url.path not in ("", "/") or url.query or url.fragment
+            or any(character.isspace() for character in self.server_url)
+        ):
+            raise ConfigError("Expected an HTTPS server origin")
         if not self.token:
-            raise ValueError("Missing computer token")
+            raise ConfigError("Missing computer token")
         if not self.orca_executable.is_absolute() or not self.orca_executable.is_file() or not os.access(self.orca_executable, os.X_OK):
-            raise ValueError("ORCA executable must be an absolute executable file")
+            raise ConfigError("ORCA executable must be an absolute executable file")
         if self.cores <= 0 or self.cores > (psutil.cpu_count() or 1):
-            raise ValueError("Allocated cores exceed local resources")
+            raise ConfigError("Allocated cores must be between 1 and the local CPU count")
         total_mib = psutil.virtual_memory().total // (1024 * 1024)
         if self.memory_mib <= 0 or self.memory_mib >= total_mib or (3 * self.memory_mib) // (4 * self.cores) <= 0:
-            raise ValueError("Memory allocation must leave an OS reserve")
+            raise ConfigError("Memory allocation must be positive, allow at least 1 MiB per core, and leave an OS reserve")
         if not self.data_root.is_absolute() or self.poll_seconds < 2 or self.poll_seconds > 60:
-            raise ValueError("Invalid agent storage or poll interval")
+            raise ConfigError("Invalid agent storage or poll interval")
         if self.ca_file is not None and not self.ca_file.is_file():
-            raise ValueError("Configured CA file is unavailable")
+            raise ConfigError("Configured CA file is unavailable")
         if self.mpi_root is not None:
             mpirun = self.mpi_root / "bin" / "mpirun"
             if not self.mpi_root.is_absolute() or not mpirun.is_file() or not os.access(mpirun, os.X_OK):
-                raise ValueError("MPI root must contain an executable bin/mpirun")
+                raise ConfigError("MPI root must contain an executable bin/mpirun")
 
 
 def load_config(path: Path) -> Config:
     if path.stat().st_mode & 0o077:
-        raise ValueError("Agent configuration permissions must be 0600")
+        raise ConfigError("Agent configuration permissions must be 0600")
     with path.open("rb") as file:
-        data = tomllib.load(file)
+        try:
+            data = tomllib.load(file)
+        except (tomllib.TOMLDecodeError, UnicodeError):
+            raise ConfigError("Agent configuration is not valid UTF-8 TOML") from None
     try:
         config = Config(
             server_url=data["server_url"].rstrip("/"), token=data["token"],
@@ -62,8 +77,8 @@ def load_config(path: Path) -> Config:
             poll_seconds=int(data.get("poll_seconds", 5)), ca_file=Path(data["ca_file"]) if data.get("ca_file") else None,
             mpi_root=Path(data["mpi_root"]) if data.get("mpi_root") else None,
         )
-    except (KeyError, TypeError, ValueError):
-        raise ValueError("Invalid agent configuration fields") from None
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        raise ConfigError("Invalid agent configuration fields") from None
     config.validate()
     return config
 
@@ -97,11 +112,24 @@ def save_config(path: Path, config: Config):
         Path(name).unlink(missing_ok=True)
 
 
+def prompt_server_url() -> str:
+    address = input("Server domain or HTTPS URL: ").strip()
+    if address and "://" not in address:
+        address = f"https://{address}"
+    return address.rstrip("/")
+
+
 def prompt_config(url: str, token: str, old: Config | None = None, ca_file: Path | None = None) -> Config:
     executable = Path(input("Absolute ORCA executable: ").strip())
     mpi = input("MPI installation root (leave blank for system MPI): ").strip()
-    cores = int(input("Allocated cores: "))
-    memory = int(input("Allocated memory (MiB): "))
+    try:
+        cores = int(input("Allocated cores: "))
+    except ValueError:
+        raise ConfigError("Allocated cores must be a whole number") from None
+    try:
+        memory = int(input("Allocated memory (MiB): "))
+    except ValueError:
+        raise ConfigError("Allocated memory must be a whole number in MiB") from None
     return Config(url, token, executable, cores, memory, old.installation_id if old else uuid4(),
                   old.data_root if old else Path("/var/lib/orca-agent"),
                   old.poll_seconds if old else 5, ca_file or (old.ca_file if old else None),
@@ -110,6 +138,6 @@ def prompt_config(url: str, token: str, old: Config | None = None, ca_file: Path
 
 def configure(path: Path, ca_file: Path | None = None):
     old = load_config(path) if path.exists() else None
-    url = input("Server HTTPS URL: ").strip()
+    url = prompt_server_url()
     token = input("Computer token: ")
     save_config(path, prompt_config(url, token, old, ca_file))

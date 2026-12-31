@@ -29,6 +29,10 @@ from orca_agent.transfers import (
 logger = logging.getLogger(__name__)
 
 
+class OrcaVersionError(ValueError):
+    pass
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -49,7 +53,10 @@ def detect_version(config: Config) -> str:
     result = subprocess.run([str(config.orca_executable), "--version"], capture_output=True, text=True, timeout=15, check=False)
     match = re.search(r"(?:version|fake orca)\s+(\d+\.\d+(?:\.\d+)?)", result.stdout + result.stderr, re.I)
     if match is None:
-        raise ValueError("Could not determine ORCA version")
+        raise OrcaVersionError(
+            "Could not determine ORCA version. Check that the ORCA executable and its libraries "
+            "are available to the orca-agent user"
+        )
     return match.group(1)
 
 

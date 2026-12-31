@@ -9,9 +9,9 @@ from uuid import UUID
 
 import httpx
 
-from orca_agent.config import configure, load_config
+from orca_agent.config import ConfigError, configure, load_config
 from orca_agent.enrollment import EnrollmentError, enroll
-from orca_agent.protocol import detect_version, make_client, poll_payload, run, send
+from orca_agent.protocol import OrcaVersionError, detect_version, make_client, poll_payload, run, send
 from orca_agent.runner import boot_id, systemctl, unit_active
 from orca_agent.state import State
 
@@ -117,6 +117,9 @@ def main() -> None:
                 print(f"Registered computer {result['computer_id']}; ORCA {orca_version}")
     except EnrollmentError as exc:
         print(f"Agent enrollment failed: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except (ConfigError, OrcaVersionError) as exc:
+        print(f"Agent {args.command} failed: {exc}", file=sys.stderr)
         sys.exit(1)
     except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
         print(f"Agent command failed ({type(exc).__name__})", file=sys.stderr)
