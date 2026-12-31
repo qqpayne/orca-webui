@@ -91,11 +91,12 @@ Receipt = {receipt_id, attempt_id, manifest_id, manifest_digest, outcome: succee
 
 ## Local interface and installation
 
-Future package console entry point orca-agent, local CLI:
+The `orca-agent` console entry point provides these local commands.
 
 | Command | Contract |
 | --- | --- |
-| orca-agent configure --config PATH | Interactive server URL (HTTPS production), individual token (masked), absolute existing executable ORCA path, positive allocated cores and memory MiB with OS reserve. Save TOML 0600, stable installation_id. |
+| `orca-agent enroll [--config PATH] [--ca-file PATH]` | Initial configuration and enrollment with a one-time code, invoked by `sudo ./setup agent` on a fresh node. Creates a TOML file with mode 0600. |
+| `orca-agent configure KEY [VALUE] [--config PATH]` | Update one key in an existing configuration. Prompt for an omitted value and require a hidden prompt for `token`. Validate and save the configuration atomically with mode 0600 and a stable `installation_id`. |
 | orca-agent check --config PATH | Validate config, local ORCA/version/resources, persistent storage and available systemd units, server authentication. Clear failure exit code and diagnostic without secret. |
 | orca-agent run --config PATH | Background poll, recovery, supervision and transfer; managed by orca-agent.service, restart-on-failure, autostart. |
 | orca-agent status --config PATH | Locally read identity, active attempt, last contact and diagnostics, no secrets. |

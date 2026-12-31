@@ -78,21 +78,17 @@ sudo ./setup agent uninstall
 
 Эта команда удаляет службы systemd, правило sudo, команду агента и его виртуальное окружение. Конфигурация, включая сохранённый токен, остаётся в `/etc/orca-agent`, журнал и рабочие файлы остаются в `/var/lib/orca-agent`. Если расчёт выполняется или агент ещё передаёт результаты, скрипт отклоняет операцию.
 
-### Ручная настройка
+### Изменение настроек агента
 
-На **каждом** Linux-компьютере выполните установку агента из репозитория. Скрипт `agent/systemd/install.sh` создаёт служебные учётки, каталоги `/var/lib/orca-agent` и `/etc/orca-agent`, виртуальное окружение `/opt/orca-agent/.venv`, службы агента и попыток, а также правило sudo для управления попытками. Конфигурацию создаёт команда `configure`.
+На зарегистрированном узле используйте `sudo orca-agent configure КЛЮЧ [ЗНАЧЕНИЕ]`. Если указать только ключ, команда запросит новое значение.
 
 ```bash
-sudo ./agent/systemd/install.sh
-sudo -u orca-agent /opt/orca-agent/.venv/bin/orca-agent configure --config /etc/orca-agent/agent.toml
-sudo -u orca-agent /opt/orca-agent/.venv/bin/orca-agent check --config /etc/orca-agent/agent.toml
-sudo systemctl daemon-reload
-sudo systemctl enable --now orca-agent.service
-systemctl status orca-agent.service
-sudo -u orca-agent /opt/orca-agent/.venv/bin/orca-agent status --config /etc/orca-agent/agent.toml
+sudo orca-agent configure orca_executable /opt/orca/orca
+sudo orca-agent configure cores 8
+sudo orca-agent check
 ```
 
-В configure указать адрес HTTPS, токен этого компьютера, полный путь установленной ORCA, выделенные ядра и бюджет памяти с резервом для ОС. При первом соединении привязывается локальный installation_id. Для тестов допускается только явно настроенный test executable. Ожидается два компьютера online в Computers, с актуальными настроенными ресурсами/версией и раздельной очередью. Перезапуск агента не требует повторной регистрации.
+Список ключей показывает `sudo orca-agent configure --help`. Проверьте версию ORCA и выделенные ресурсы в разделе **Компьютеры** после очередного опроса сервера.
 
 ## 4. Автоматизированные проверки
 

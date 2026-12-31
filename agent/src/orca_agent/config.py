@@ -1,6 +1,7 @@
 """Local agent configuration. The on-disk token is readable by its owner only."""
 
 from dataclasses import dataclass, field
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,11 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import psutil
+
+
+EDITABLE_KEYS = (
+    "orca_executable", "cores", "memory_mib", "mpi_root", "poll_seconds", "ca_file", "server_url", "token",
+)
 
 
 class ConfigError(ValueError):
@@ -60,16 +66,19 @@ class Config:
                 raise ConfigError("MPI root must contain an executable bin/mpirun")
 
 
-def load_config(path: Path) -> Config:
+def _read_config(path: Path) -> dict:
     if path.stat().st_mode & 0o077:
         raise ConfigError("Agent configuration permissions must be 0600")
     with path.open("rb") as file:
         try:
-            data = tomllib.load(file)
+            return tomllib.load(file)
         except (tomllib.TOMLDecodeError, UnicodeError):
             raise ConfigError("Agent configuration is not valid UTF-8 TOML") from None
+
+
+def _parse_config(data: dict) -> Config:
     try:
-        config = Config(
+        return Config(
             server_url=data["server_url"].rstrip("/"), token=data["token"],
             orca_executable=Path(data["orca_executable"]), cores=int(data["cores"]),
             memory_mib=int(data["memory_mib"]), installation_id=UUID(data["installation_id"]),
@@ -79,6 +88,10 @@ def load_config(path: Path) -> Config:
         )
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         raise ConfigError("Invalid agent configuration fields") from None
+
+
+def load_config(path: Path) -> Config:
+    config = _parse_config(_read_config(path))
     config.validate()
     return config
 
@@ -119,7 +132,7 @@ def prompt_server_url() -> str:
     return address.rstrip("/")
 
 
-def prompt_config(url: str, token: str, old: Config | None = None, ca_file: Path | None = None) -> Config:
+def prompt_config(url: str, token: str, *, ca_file: Path | None = None) -> Config:
     executable = Path(input("Absolute ORCA executable: ").strip())
     mpi = input("MPI installation root (leave blank for system MPI): ").strip()
     try:
@@ -130,14 +143,25 @@ def prompt_config(url: str, token: str, old: Config | None = None, ca_file: Path
         memory = int(input("Allocated memory (MiB): "))
     except ValueError:
         raise ConfigError("Allocated memory must be a whole number in MiB") from None
-    return Config(url, token, executable, cores, memory, old.installation_id if old else uuid4(),
-                  old.data_root if old else Path("/var/lib/orca-agent"),
-                  old.poll_seconds if old else 5, ca_file or (old.ca_file if old else None),
-                  Path(mpi) if mpi else None)
+    return Config(url, token, executable, cores, memory, uuid4(), Path("/var/lib/orca-agent"),
+                  ca_file=ca_file, mpi_root=Path(mpi) if mpi else None)
 
 
-def configure(path: Path, ca_file: Path | None = None):
-    old = load_config(path) if path.exists() else None
-    url = prompt_server_url()
-    token = input("Computer token: ")
-    save_config(path, prompt_config(url, token, old, ca_file))
+def update_config(path: Path, key: str, value: str):
+    if key not in EDITABLE_KEYS:
+        raise ConfigError("This agent configuration key cannot be edited individually")
+    try:
+        directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    except FileNotFoundError:
+        raise ConfigError("No agent configuration found. Run sudo ./setup agent first.") from None
+    try:
+        # Lock the directory so concurrent edits serialize even when the file is replaced.
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        try:
+            data = _read_config(path)
+        except FileNotFoundError:
+            raise ConfigError("No agent configuration found. Run sudo ./setup agent first.") from None
+        data[key] = value
+        save_config(path, _parse_config(data))
+    finally:
+        os.close(directory)
