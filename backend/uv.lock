@@ -269,11 +269,11 @@ wheels = [
 
 [[package]]
 name = "orca-parse"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e9/82/675a77f71463de8439c7b7a674b10c018c5aacbcd3560646eba433737eb9/orca_parse-0.1.0.tar.gz", hash = "sha256:2104109928299d0a8e6de7fc748bad799e622cee132d17f110d10945046f17de", size = 63695 }
+sdist = { url = "https://files.pythonhosted.org/packages/8f/ae/33c49411c6e7dc100a8b27c1096735529eb81978311be38849a640143854/orca_parse-0.2.0.tar.gz", hash = "sha256:f68b57752858d895097f87c0d68c38536968717a49dbb85a0f4b5d50567b552e", size = 1844170 }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/4a/5c8807cd59f76e0cb9b086e1f93a678e15562aea8cb3047f7a1d748a515e/orca_parse-0.1.0-py3-none-any.whl", hash = "sha256:01627bc7acd6fe51127a1dbe57f92fb4ce4b91bde41e014c95148b8bbe83e431", size = 64130 },
+    { url = "https://files.pythonhosted.org/packages/73/4c/accca11a817db51e07788aa505ceb855e52adbe0a870e1ccca003323feb3/orca_parse-0.2.0-py3-none-any.whl", hash = "sha256:323a7af12c85cd8a3b5c867973517908f9ce48563f1b769544378341afcd9ad5", size = 65285 },
 ]
 
 [[package]]
@@ -301,7 +301,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.14,<2" },
     { name = "fastapi", specifier = ">=0.115,<1" },
-    { name = "orca-parse", specifier = ">=0.1.0,<0.2" },
+    { name = "orca-parse", specifier = ">=0.2.0,<0.3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3,<4" },
     { name = "pwdlib", extras = ["argon2"], specifier = ">=0.2,<1" },
     { name = "pydantic", specifier = ">=2,<3" },
