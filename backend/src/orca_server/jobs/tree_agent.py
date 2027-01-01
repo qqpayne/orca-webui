@@ -381,9 +381,11 @@ def finalize(db, active: TreeAttempt, manifest_id: UUID, digest: str, terminal_s
         main_input = stream.read(4 * 1024 * 1024 + 1)
     if len(main_input) > 4 * 1024 * 1024:
         raise ApiError(409, "input_changed", "Main input has changed")
-    technical, checks = result_checks(attempt, logs["stdout"], logs["stderr"], main_input.decode("utf-8"))
     with confirmed_attempt_log(active.root, active.attempt.path, "stdout", active.reservation.stdout_offset) as (stream, size):
-        metrics = final_metrics(read_sealed_calculation(stream, size))
+        calculation = read_sealed_calculation(stream, size)
+    technical, checks = result_checks(attempt, logs["stdout"], logs["stderr"], main_input.decode("utf-8"),
+                                      calculation=calculation)
+    metrics = final_metrics(calculation)
     outcome = {"external_interruption": "interrupted", "user_stop": "cancelled"}.get(attempt.termination_reason)
     if outcome is None:
         outcome = "succeeded" if (technical == "succeeded" and not attempt.inventory_diagnostics

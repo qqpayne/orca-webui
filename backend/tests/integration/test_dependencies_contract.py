@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -22,7 +23,8 @@ def draft_input(client, headers, content, path='main.inp', *, legacy=False):
     return response.json()
 
 
-def test_dependency_target_alias_cycle_and_ready_after_source_receipt(migrated, api_client):
+@pytest.mark.parametrize('scf_evidence', [True, False])
+def test_dependency_target_alias_cycle_and_ready_after_source_receipt(migrated, api_client, scf_evidence):
     app = create_app(migrated)
     with api_client(app) as client:
         headers = authenticated(client)
@@ -62,7 +64,11 @@ def test_dependency_target_alias_cycle_and_ready_after_source_receipt(migrated, 
             return result.json()
         post('/events', {'seq': 1, 'kind': 'terminal', 'observed_at': datetime.now(timezone.utc).isoformat(),
                          'payload': {'reason': 'exited', 'exit_code': 0, 'no_active_process': True}})
-        files = [('work_file', 'result.xyz', b'1\ngeometry\nH 0 0 0\n'), ('stdout', 'stdout.log', b'Program Version 6.1.0\nSCF CONVERGED\nORCA TERMINATED NORMALLY\n'), ('stderr', 'stderr.log', b'')]
+        fixture = Path(__file__).resolve().parents[3] / 'tests/fixtures/orca/scf/converged.out'
+        stdout = (fixture.read_bytes().replace(b'Program Version 6.1.1', b'Program Version 9.9.9')
+                  if scf_evidence else b'Program Version 9.9.9\nORCA TERMINATED NORMALLY\n')
+        files = [('work_file', 'result.xyz', b'1\ngeometry\nH 0 0 0\n'), ('stdout', 'stdout.log', stdout),
+                 ('stderr', 'stderr.log', b'')]
         declared = [{'client_transfer_id': str(uuid4()), 'kind': kind, 'relative_path': path, 'size_bytes': len(data), 'sha256': sha256(data).hexdigest()} for kind, path, data in files]
         digest = canonical_digest(result_descriptor(declared, []))
         post('/events', {'seq': 2, 'kind': 'inventory_complete', 'observed_at': datetime.now(timezone.utc).isoformat(), 'payload': {'manifest_digest': digest}})
@@ -79,6 +85,13 @@ def test_dependency_target_alias_cycle_and_ready_after_source_receipt(migrated, 
                     chunk(client, auth, attempt + url, data, 0).raise_for_status()
                 post(url + '/seal', {'size_bytes': len(data), 'sha256': entry['sha256']})
         receipt = post('/finalize', {'manifest_id': manifest['manifest_id'], 'manifest_digest': digest, 'terminal_event_seq': 1})
+        if not scf_evidence:
+            assert receipt['technical_status'] == 'succeeded'
+            assert receipt['outcome'] == 'failed'
+            assert next(check for check in receipt['checks'] if check['key'] == 'scf')['status'] == 'not_run'
+            blocked = client.get(base).json()
+            assert blocked['state'] == 'blocked' and blocked['block_reason']['code'] == 'source_failed'
+            return
         assert receipt['outcome'] == 'succeeded'
         assert client.get(base).json()['state'] == 'queued'
         from uuid import UUID
